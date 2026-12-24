@@ -7,6 +7,7 @@ One binary that runs all of my AI agent hooks.
 | Hook | What it does | Matcher |
 | --- | --- | --- |
 | [rein-first](https://github.com/tupe12334/rein-first) | Blocks the first call that needs the user, and sends the agent to the rein programs | `WrapUp\|AskUserQuestion` |
+| [comrade](https://github.com/tupe12334/comrade) | Blocks an edit when the model may not edit that file type | `Edit\|Write\|MultiEdit\|NotebookEdit\|Bash` |
 
 ## Install
 
@@ -21,7 +22,7 @@ Add it to `~/.claude/settings.json`:
   "hooks": {
     "PreToolUse": [
       {
-        "matcher": "WrapUp|AskUserQuestion",
+        "matcher": "Edit|Write|MultiEdit|NotebookEdit|Bash|WrapUp|AskUserQuestion",
         "hooks": [{ "type": "command", "command": "tupe-hooks" }]
       }
     ]

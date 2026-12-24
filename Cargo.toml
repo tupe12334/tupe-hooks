@@ -12,6 +12,7 @@ publish = false
 
 [dependencies]
 polyhook = "0.2.1"
+comrade = { git = "https://github.com/tupe12334/comrade", rev = "cafb53affb29f62d02d27c5a1df5571f51ad298e" }
 rein-first = { git = "https://github.com/tupe12334/rein-first", tag = "v0.2.0" }
 
 [dev-dependencies]

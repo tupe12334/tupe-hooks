@@ -9,14 +9,23 @@ fn event(tool: &str, session: &str) -> String {
 }
 
 /// Runs the binary once with the given state folder and returns its output.
+/// The comrade config folder is inside the state folder, and COMRADE_MODEL is unset.
 fn run(state: &std::path::Path, input: &str) -> std::process::Output {
-    Command::cargo_bin("tupe-hooks")
-        .unwrap()
+    run_as(state, input, None)
+}
+
+/// Like [`run`], with `COMRADE_MODEL` set when `model` is given.
+fn run_as(state: &std::path::Path, input: &str, model: Option<&str>) -> std::process::Output {
+    let mut command = Command::cargo_bin("tupe-hooks").unwrap();
+    command
         .env("XDG_STATE_HOME", state)
+        .env("COMRADE_CONFIG_DIR", state.join("comrade-config"))
         .env("POLYHOOK_CALLER", "claude-code")
-        .write_stdin(input.to_string())
-        .output()
-        .unwrap()
+        .env_remove("COMRADE_MODEL");
+    if let Some(model) = model {
+        command.env("COMRADE_MODEL", model);
+    }
+    command.write_stdin(input.to_string()).output().unwrap()
 }
 
 #[test]
@@ -40,9 +49,37 @@ fn runs_rein_first() {
 #[test]
 fn passes_other_tools() {
     let state = TempDir::new().unwrap();
-    let output = run(state.path(), &event("Bash", "s1"));
+    // A real Bash event has a command. comrade rejects a Bash event without one.
+    let input = r#"{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"ls"},"session_id":"s1"}"#;
+    let output = run(state.path(), input);
     assert!(output.status.success());
     assert_eq!(String::from_utf8(output.stdout).unwrap().trim(), "{}");
+}
+
+#[test]
+fn runs_comrade() {
+    let state = TempDir::new().unwrap();
+    let config = state.path().join("comrade-config");
+    std::fs::create_dir_all(&config).unwrap();
+    // /p is outside any repo, so outside_repo must block for the rule to apply.
+    std::fs::write(
+        config.join("config.toml"),
+        "outside_repo = \"block\"\n\n[[rule]]\nname = \"source-code\"\nfiles = [\"*.rs\"]\nallowed_models = [\"haiku\"]\n",
+    )
+    .unwrap();
+    let input = r#"{"hook_event_name":"PreToolUse","tool_name":"Write","tool_input":{"file_path":"/p/a.rs"},"session_id":"s1"}"#;
+
+    let opus = run_as(state.path(), input, Some("claude-opus-5-5"));
+    assert!(opus.status.success());
+    let stdout = String::from_utf8(opus.stdout).unwrap();
+    assert!(
+        stdout.contains(r#""permissionDecision":"deny""#),
+        "opus must be blocked: {stdout}"
+    );
+
+    let haiku = run_as(state.path(), input, Some("claude-haiku-5-5"));
+    assert!(haiku.status.success());
+    assert_eq!(String::from_utf8(haiku.stdout).unwrap().trim(), "{}");
 }
 
 #[test]
