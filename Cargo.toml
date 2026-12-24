@@ -21,3 +21,7 @@ tempfile = "3.27.0"
 
 [lints.rust]
 unsafe_code = "forbid"
+
+[lints.clippy]
+# stdout is the hook protocol: a stray print corrupts the answer to the agent.
+print_stdout = "deny"
