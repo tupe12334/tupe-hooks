@@ -9,7 +9,10 @@ use polyhook::types::{HookEvent, HookResponse};
 type Hook = fn(&HookEvent) -> Result<Option<HookResponse>, String>;
 
 /// To add a hook, add its crate to `Cargo.toml` and one line here.
-const HOOKS: &[(&str, Hook)] = &[("rein-first", rein_first::check)];
+const HOOKS: &[(&str, Hook)] = &[
+    ("rein-first", rein_first::check),
+    ("comrade", comrade::hook::check),
+];
 
 fn main() -> ExitCode {
     let event = match polyhook::read() {
