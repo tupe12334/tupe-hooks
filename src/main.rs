@@ -1,5 +1,6 @@
 //! Runs every hook in [`HOOKS`] on one agent event. The first block wins.
 
+use std::io::Write;
 use std::process::ExitCode;
 
 use polyhook::response::serialize_response;
@@ -38,11 +39,11 @@ fn main() -> ExitCode {
     }
     // Not `respond(approve)`: on Claude Code that is an explicit "allow", which
     // skips the permission flow. Without the event, polyhook stays neutral.
-    println!(
-        "{}",
-        serialize_response(&HookResponse::approve(), &event.caller)
-    );
-    ExitCode::SUCCESS
+    let approve = serialize_response(&HookResponse::approve(), &event.caller);
+    match writeln!(std::io::stdout(), "{approve}") {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => fail(&e.to_string()),
+    }
 }
 
 /// Exit 1 is a non-blocking error: a broken hook must never lock the agent out.
