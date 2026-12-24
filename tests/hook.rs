@@ -1,0 +1,63 @@
+use assert_cmd::Command;
+use tempfile::TempDir;
+
+/// Builds a PreToolUse event. Inputs here never contain quotes, so `format!` is safe.
+fn event(tool: &str, session: &str) -> String {
+    format!(
+        r#"{{"hook_event_name":"PreToolUse","tool_name":"{tool}","tool_input":{{}},"session_id":"{session}"}}"#
+    )
+}
+
+/// Runs the binary once with the given state folder and returns its output.
+fn run(state: &std::path::Path, input: &str) -> std::process::Output {
+    Command::cargo_bin("tupe-hooks")
+        .unwrap()
+        .env("XDG_STATE_HOME", state)
+        .env("POLYHOOK_CALLER", "claude-code")
+        .write_stdin(input.to_string())
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn runs_rein_first() {
+    let state = TempDir::new().unwrap();
+    let input = event("AskUserQuestion", "s1");
+
+    let first = run(state.path(), &input);
+    assert!(first.status.success());
+    let stdout = String::from_utf8(first.stdout).unwrap();
+    assert!(
+        stdout.contains(r#""permissionDecision":"deny""#),
+        "first call must block: {stdout}"
+    );
+
+    let second = run(state.path(), &input);
+    assert!(second.status.success());
+    assert_eq!(String::from_utf8(second.stdout).unwrap().trim(), "{}");
+}
+
+#[test]
+fn passes_other_tools() {
+    let state = TempDir::new().unwrap();
+    let output = run(state.path(), &event("Bash", "s1"));
+    assert!(output.status.success());
+    assert_eq!(String::from_utf8(output.stdout).unwrap().trim(), "{}");
+}
+
+#[test]
+fn a_broken_hook_does_not_block() {
+    // A file where the state folder should be makes rein-first fail.
+    let dir = TempDir::new().unwrap();
+    let state = dir.path().join("not-a-folder");
+    std::fs::write(&state, "").unwrap();
+
+    let output = run(&state, &event("WrapUp", "s1"));
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty());
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(
+        stderr.contains("tupe-hooks: rein-first:"),
+        "stderr: {stderr}"
+    );
+}
