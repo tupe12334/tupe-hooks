@@ -40,21 +40,21 @@ impl fmt::Display for RefsFirstError {
         match self {
             Self::NoHome => write!(
                 f,
-                "cannot find the home directory for the state folder; the delete call was not checked"
+                "cannot find the home directory for the state folder; the call was not checked"
             ),
             Self::CreateDir { path, source } => write!(
                 f,
-                "cannot create the state folder {}: {source}; the delete call was not checked",
+                "cannot create the state folder {}: {source}; the call was not checked",
                 path.display()
             ),
             Self::CleanOld { path, source } => write!(
                 f,
-                "cannot clean old markers at {}: {source}; the delete call was not checked",
+                "cannot clean old markers at {}: {source}; the call was not checked",
                 path.display()
             ),
             Self::WriteMarker { path, source } => write!(
                 f,
-                "cannot write the marker {}: {source}; the delete call was not checked",
+                "cannot write the marker {}: {source}; the call was not checked",
                 path.display()
             ),
         }

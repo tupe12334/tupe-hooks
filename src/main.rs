@@ -54,7 +54,7 @@ fn main() -> ExitCode {
                 if !errors.is_empty() {
                     eprintln!("tupe-hooks: {}", errors.join("; "));
                 }
-                return match polyhook::respond(&block) {
+                return match polyhook::respond(&with_errors(block, &errors)) {
                     Ok(()) => ExitCode::SUCCESS,
                     Err(e) => fail(&e.to_string()),
                 };
@@ -74,6 +74,16 @@ fn main() -> ExitCode {
         serialize_response(&HookResponse::approve(), &event.caller)
     );
     ExitCode::SUCCESS
+}
+
+/// Adds the errors of earlier hooks to a block reason, so the agent sees them.
+fn with_errors(block: HookResponse, errors: &[String]) -> HookResponse {
+    match block {
+        HookResponse::BlockResponse(b) if !errors.is_empty() => {
+            HookResponse::block(&format!("{}\ntupe-hooks: {}", b.message, errors.join("; ")))
+        }
+        other => other,
+    }
 }
 
 /// Exit 1 is a non-blocking error: a broken hook must never lock the agent out.

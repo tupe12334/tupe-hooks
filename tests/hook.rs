@@ -82,7 +82,7 @@ fn a_state_folder_that_cannot_be_used_lets_the_delete_pass() {
         "stderr: {stderr}"
     );
     assert!(
-        stderr.contains("the delete call was not checked"),
+        stderr.contains("the call was not checked"),
         "stderr: {stderr}"
     );
 }
@@ -174,6 +174,31 @@ fn reports_a_check_that_could_not_run() {
     assert!(
         stderr.contains("tupe-hooks: bash-rm-guard: cannot run the `bash` syntax check"),
         "stderr: {stderr}"
+    );
+}
+
+#[test]
+fn a_block_names_an_earlier_hook_that_failed() {
+    let empty = TempDir::new().unwrap();
+    // bash-rm-guard fails without `bash` on PATH. refs-first then blocks the gh call.
+    let input = tool_call("Bash", json!({ "command": "gh issue delete 1 |" }), "s1");
+    let output = Command::cargo_bin("tupe-hooks")
+        .unwrap()
+        .env("PATH", empty.path())
+        .env("XDG_STATE_HOME", empty.path())
+        .env("POLYHOOK_CALLER", "claude-code")
+        .write_stdin(input)
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let stdout: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let reason = stdout["hookSpecificOutput"]["permissionDecisionReason"]
+        .as_str()
+        .unwrap();
+    assert!(reason.contains("points at each record"), "{reason}");
+    assert!(
+        reason.contains("tupe-hooks: bash-rm-guard: cannot run the `bash` syntax check"),
+        "{reason}"
     );
 }
 
