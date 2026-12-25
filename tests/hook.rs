@@ -123,3 +123,46 @@ fn runs_bash_rm_guard_with_the_cwd() {
         "{stdout}"
     );
 }
+
+#[test]
+fn passes_a_safe_bash_command() {
+    let state = TempDir::new().unwrap();
+    let input = r#"{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"ls"},"session_id":"s1"}"#;
+    let output = run(state.path(), input);
+    assert!(output.status.success());
+    assert_eq!(String::from_utf8(output.stdout).unwrap().trim(), "{}");
+}
+
+#[test]
+fn reports_a_check_that_could_not_run() {
+    let empty = TempDir::new().unwrap();
+    // Bash grammar rejects this, and `bash` is not on PATH to confirm it.
+    let input = r#"{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"a\n| b"},"session_id":"s1"}"#;
+    let output = Command::cargo_bin("tupe-hooks")
+        .unwrap()
+        .env("PATH", empty.path())
+        .env("XDG_STATE_HOME", empty.path())
+        .env("POLYHOOK_CALLER", "claude-code")
+        .write_stdin(input)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(
+        stderr.contains("tupe-hooks: bash-rm-guard: `bash` failed"),
+        "stderr: {stderr}"
+    );
+}
+
+#[test]
+fn says_that_no_hook_ran_when_stdin_cannot_be_read() {
+    let dir = TempDir::new().unwrap();
+    // Reading a folder fails.
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_tupe-hooks"))
+        .stdin(std::fs::File::open(dir.path()).unwrap())
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(stderr.contains("so no hook ran"), "stderr: {stderr}");
+}

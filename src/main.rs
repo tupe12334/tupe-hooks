@@ -8,6 +8,7 @@ use polyhook::response::serialize_response;
 use polyhook::types::{HookEvent, HookResponse};
 
 /// Returns a block, or `None` when the hook has nothing to say about the event.
+/// The path is the event `cwd`, when it has one.
 type Hook =
     fn(&HookEvent, Option<&Path>) -> Result<Option<HookResponse>, Box<dyn std::error::Error>>;
 
@@ -15,7 +16,7 @@ type Hook =
 const HOOKS: &[(&str, Hook)] = &[
     // First, so no other block hides this safety deny.
     ("bash-rm-guard", |event, cwd| {
-        Ok(bash_rm_guard::decide(event, cwd))
+        bash_rm_guard::decide(event, cwd).map_err(Into::into)
     }),
     ("rein-first", |event, _| {
         rein_first::check(event).map_err(Into::into)
@@ -28,7 +29,9 @@ const HOOKS: &[(&str, Hook)] = &[
 fn main() -> ExitCode {
     let mut raw = Vec::new();
     if let Err(e) = std::io::stdin().read_to_end(&mut raw) {
-        return fail(&e.to_string());
+        return fail(&format!(
+            "cannot read the hook event on stdin, so no hook ran: {e}"
+        ));
     }
     // polyhook does not keep `cwd`, so it is read from the same bytes.
     let cwd = serde_json::from_slice::<serde_json::Value>(&raw)

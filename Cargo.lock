@@ -35,7 +35,7 @@ dependencies = [
 [[package]]
 name = "bash-rm-guard"
 version = "0.1.0"
-source = "git+https://github.com/tupe12334/bash-rm-guard?rev=64d0c3ff04b27319ea9824e125b35565c233713a#64d0c3ff04b27319ea9824e125b35565c233713a"
+source = "git+https://github.com/tupe12334/bash-rm-guard?rev=76ce2594268adcea94deaefaedf184232272f88e#76ce2594268adcea94deaefaedf184232272f88e"
 dependencies = [
  "polyhook",
  "serde_json",
