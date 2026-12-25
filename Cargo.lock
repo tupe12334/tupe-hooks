@@ -35,7 +35,7 @@ dependencies = [
 [[package]]
 name = "bash-rm-guard"
 version = "0.1.0"
-source = "git+https://github.com/tupe12334/bash-rm-guard?tag=tupe-hooks-pin-2#702c8c2aad7df61e19b58aae64c78ab3b9567e32"
+source = "git+https://github.com/tupe12334/bash-rm-guard?tag=tupe-hooks-pin-3#b8ba88373c4ce13cf9f813fe090be06f644c354e"
 dependencies = [
  "polyhook",
  "serde_json",
