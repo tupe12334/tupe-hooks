@@ -456,6 +456,7 @@ dependencies = [
  "finished-line",
  "polyhook",
  "rein-first",
+ "serde_json",
  "tempfile",
 ]
 

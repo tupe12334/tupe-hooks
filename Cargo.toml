@@ -14,6 +14,7 @@ publish = false
 finished-line = { git = "https://github.com/tupe12334/finished-line", tag = "v0.1.0" }
 polyhook = "0.2.1"
 rein-first = { git = "https://github.com/tupe12334/rein-first", tag = "v0.3.0" }
+serde_json = "1.0.157"
 
 [dev-dependencies]
 assert_cmd = "2.2.2"

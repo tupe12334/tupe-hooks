@@ -1,3 +1,6 @@
+use std::io::Write;
+use std::process::Stdio;
+
 use assert_cmd::Command;
 use tempfile::TempDir;
 
@@ -62,6 +65,50 @@ fn a_broken_hook_does_not_block() {
         stderr.contains("tupe-hooks: rein-first:"),
         "stderr: {stderr}"
     );
+    assert!(stderr.contains("(session: s1)"), "stderr: {stderr}");
+}
+
+#[test]
+fn unreadable_input_has_no_session_id() {
+    let output = run(TempDir::new().unwrap().path(), "not json");
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(
+        stderr.contains("(session: no session id)"),
+        "stderr: {stderr}"
+    );
+    assert!(
+        stderr.contains("skipped checks: rein-first, finished-line"),
+        "stderr: {stderr}"
+    );
+}
+
+#[test]
+fn a_closed_stdout_fails_without_a_panic() {
+    let state = TempDir::new().unwrap();
+    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_tupe-hooks"))
+        .env_remove("FINISHED_LINE_OFF")
+        .env("XDG_STATE_HOME", state.path())
+        .env("POLYHOOK_CALLER", "claude-code")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    // Close the read end first, so writing the block hits a broken pipe.
+    drop(child.stdout.take());
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(event("AskUserQuestion", "s1").as_bytes())
+        .unwrap();
+    let output = child.wait_with_output().unwrap();
+
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(stderr.contains("(session: s1)"), "stderr: {stderr}");
+    assert!(!stderr.contains("panicked"), "stderr: {stderr}");
 }
 
 #[test]
@@ -105,6 +152,10 @@ fn runs_finished_line_on_stop() {
     assert!(output.status.success());
     let stdout = String::from_utf8(output.stdout).unwrap();
     assert!(stdout.contains("Finished"), "{stdout}");
+    assert!(
+        stdout.contains(r#""systemMessage":"rein-first:"#),
+        "stdout: {stdout}"
+    );
     let stderr = String::from_utf8(output.stderr).unwrap();
     assert!(
         stderr.contains("tupe-hooks: rein-first:"),
