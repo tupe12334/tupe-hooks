@@ -66,7 +66,7 @@ fn a_broken_hook_does_not_block() {
         stderr.contains("does not block the agent"),
         "stderr: {stderr}"
     );
-    assert!(stderr.contains("Run code: "), "stderr: {stderr}");
+    assert!(stderr.contains("run code: "), "stderr: {stderr}");
 }
 
 #[test]
@@ -115,4 +115,28 @@ fn runs_finished_line_on_stop() {
         stderr.contains("tupe-hooks: rein-first:"),
         "stderr: {stderr}"
     );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn reports_a_reply_that_did_not_reach_the_agent() {
+    // The first call blocks and the `Bash` call passes: both replies are lost.
+    for tool in ["AskUserQuestion", "Bash"] {
+        let state = TempDir::new().unwrap();
+        let input = state.path().join("event.json");
+        std::fs::write(&input, event(tool, "s1")).unwrap();
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_tupe-hooks"))
+            .env("XDG_STATE_HOME", state.path())
+            .env("POLYHOOK_CALLER", "claude-code")
+            .stdin(std::fs::File::open(&input).unwrap())
+            .stdout(std::fs::File::create("/dev/full").unwrap())
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1), "{tool}");
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert!(
+            stderr.contains("cannot write to stdout"),
+            "{tool}: {stderr}"
+        );
+    }
 }

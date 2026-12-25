@@ -2,6 +2,7 @@
 
 mod error;
 
+use std::io::Write;
 use std::process::ExitCode;
 
 use error::Error;
@@ -31,10 +32,7 @@ fn main() -> ExitCode {
         match hook(&event) {
             Ok(Some(block)) => {
                 report(&errors);
-                return match polyhook::respond(&block) {
-                    Ok(()) => ExitCode::SUCCESS,
-                    Err(e) => fail(&[Error::Output(e)]),
-                };
+                return finish(polyhook::respond(&block));
             }
             Ok(None) => {}
             // One broken hook must not stop the others.
@@ -46,11 +44,16 @@ fn main() -> ExitCode {
     }
     // Not `respond(approve)`: on Claude Code that is an explicit "allow", which
     // skips the permission flow. Without the event, polyhook stays neutral.
-    println!(
-        "{}",
-        serialize_response(&HookResponse::approve(), &event.caller)
-    );
-    ExitCode::SUCCESS
+    let pass = serialize_response(&HookResponse::approve(), &event.caller);
+    finish(writeln!(std::io::stdout(), "{pass}").map_err(|e| e.to_string()))
+}
+
+/// `respond` does not flush, so a full or closed stdout is seen only here.
+fn finish(written: Result<(), String>) -> ExitCode {
+    match written.and_then(|()| std::io::stdout().flush().map_err(|e| e.to_string())) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => fail(&[Error::Output(e)]),
+    }
 }
 
 /// Exit 1 is a non-blocking error: a broken hook must never lock the agent out.
@@ -65,8 +68,9 @@ fn report(errors: &[Error]) {
     let run_code = format!("{seconds}-{}", std::process::id());
     for error in errors {
         eprintln!(
-            "tupe-hooks: {error}. This is our fault, not yours. \
-             The check is skipped and does not block the agent. Run code: {run_code}"
+            "tupe-hooks: {error}. The check is skipped and does not block the agent. \
+             To report this, open {}/issues and give the run code: {run_code}",
+            env!("CARGO_PKG_REPOSITORY")
         );
     }
 }
