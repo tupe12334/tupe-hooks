@@ -3,8 +3,15 @@
 /// Why a hook did not run or did not reach the agent.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    #[error("cannot read the hook event on stdin. Check the hook registration. Cause: {0}")]
-    Input(String),
+    #[error(
+        "cannot read the hook event on stdin, so no hook ran. Check the hook registration. Cause: {0}"
+    )]
+    Input(#[source] std::io::Error),
+    /// A String, because polyhook returns one.
+    #[error(
+        "the hook event on stdin is not valid, so no hook ran. Check the hook registration. Cause: {0}"
+    )]
+    Event(String),
     #[error(
         "cannot write to stdout, so the reply did not reach the agent. Check the hook runner. Cause: {0}"
     )]
