@@ -149,7 +149,7 @@ fn reports_a_check_that_could_not_run() {
     assert_eq!(output.status.code(), Some(1));
     let stderr = String::from_utf8(output.stderr).unwrap();
     assert!(
-        stderr.contains("tupe-hooks: bash-rm-guard: `bash` failed"),
+        stderr.contains("tupe-hooks: bash-rm-guard: cannot run the `bash` syntax check"),
         "stderr: {stderr}"
     );
 }
