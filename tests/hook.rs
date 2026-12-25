@@ -62,3 +62,24 @@ fn a_broken_hook_does_not_block() {
         "stderr: {stderr}"
     );
 }
+
+#[test]
+fn runs_finished_line_on_stop() {
+    let state = TempDir::new().unwrap();
+    let transcript = state.path().join("transcript.jsonl");
+    std::fs::write(
+        &transcript,
+        r#"{"type":"user","turnOrigin":"human","message":{"content":"go"}}
+{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Edit"}]}}"#,
+    )
+    .unwrap();
+    let input = format!(
+        r#"{{"hook_event_name":"Stop","session_id":"s1","transcript_path":"{}","last_assistant_message":"done"}}"#,
+        transcript.display()
+    );
+
+    let output = run(state.path(), &input);
+    assert!(output.status.success());
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(stdout.contains(r#""decision":"block""#), "{stdout}");
+}
