@@ -2,7 +2,7 @@
 name = "tupe-hooks"
 version = "0.1.0"
 edition = "2021"
-rust-version = "1.88"
+rust-version = "1.90"
 authors = ["Ofek Gabay"]
 description = "One binary for all of my AI agent hooks"
 license = "MIT OR Apache-2.0"
@@ -11,9 +11,11 @@ readme = "README.md"
 publish = false
 
 [dependencies]
+bash-rm-guard = { git = "https://github.com/tupe12334/bash-rm-guard", tag = "tupe-hooks-pin-3" }
 finished-line = { git = "https://github.com/tupe12334/finished-line", tag = "v0.1.0" }
 polyhook = "0.2.1"
 rein-first = { git = "https://github.com/tupe12334/rein-first", tag = "v0.3.0" }
+serde_json = "1"
 
 [dev-dependencies]
 assert_cmd = "2.2.2"
