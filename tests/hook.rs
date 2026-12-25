@@ -66,7 +66,7 @@ fn a_broken_hook_does_not_block() {
         stderr.contains("does not block the agent"),
         "stderr: {stderr}"
     );
-    assert!(stderr.contains("run code: "), "stderr: {stderr}");
+    assert!(stderr.contains("Run code: "), "stderr: {stderr}");
 }
 
 #[test]

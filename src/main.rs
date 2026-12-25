@@ -32,7 +32,11 @@ fn main() -> ExitCode {
         match hook(&event) {
             Ok(Some(block)) => {
                 report(&errors);
-                return finish(polyhook::respond(&block));
+                let mut reply = Vec::new();
+                return match polyhook::respond_to(&mut reply, &block) {
+                    Ok(()) => print(&reply),
+                    Err(e) => fail(&[Error::Output(std::io::Error::other(e))]),
+                };
             }
             Ok(None) => {}
             // One broken hook must not stop the others.
@@ -45,12 +49,14 @@ fn main() -> ExitCode {
     // Not `respond(approve)`: on Claude Code that is an explicit "allow", which
     // skips the permission flow. Without the event, polyhook stays neutral.
     let pass = serialize_response(&HookResponse::approve(), &event.caller);
-    finish(writeln!(std::io::stdout(), "{pass}").map_err(|e| e.to_string()))
+    print(format!("{pass}\n").as_bytes())
 }
 
-/// `respond` does not flush, so a full or closed stdout is seen only here.
-fn finish(written: Result<(), String>) -> ExitCode {
-    match written.and_then(|()| std::io::stdout().flush().map_err(|e| e.to_string())) {
+/// Not `println!`: that panics on a full or closed stdout. The flush is here
+/// because a lost reply is seen only then.
+fn print(text: &[u8]) -> ExitCode {
+    let mut stdout = std::io::stdout();
+    match stdout.write_all(text).and_then(|()| stdout.flush()) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => fail(&[Error::Output(e)]),
     }
@@ -69,7 +75,7 @@ fn report(errors: &[Error]) {
     for error in errors {
         eprintln!(
             "tupe-hooks: {error}. The check is skipped and does not block the agent. \
-             To report this, open {}/issues and give the run code: {run_code}",
+             To report this, open {}/issues and give this full message. Run code: {run_code}",
             env!("CARGO_PKG_REPOSITORY")
         );
     }

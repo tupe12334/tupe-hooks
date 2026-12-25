@@ -8,7 +8,7 @@ pub enum Error {
     #[error(
         "cannot write to stdout, so the reply did not reach the agent. Check the hook runner. Cause: {0}"
     )]
-    Output(String),
+    Output(#[source] std::io::Error),
     /// The source comes from the hook crate, which owns its own error type.
     #[error("{name}: {source}")]
     Hook {
