@@ -4,9 +4,9 @@ One binary that runs all of my AI agent hooks.
 
 ## Hooks
 
-| Hook | What it does | Matcher |
+| Hook | What it does | Matcher or event |
 | --- | --- | --- |
-| [rein-first](https://github.com/tupe12334/rein-first) | Blocks the first call that needs the user, and sends the agent to the rein programs | `WrapUp\|AskUserQuestion` |
+| [rein-first](https://github.com/tupe12334/rein-first) | Blocks the first call or final question that needs the user, and sends the agent to the rein programs | `WrapUp\|AskUserQuestion`, `Stop` |
 
 ## Install
 
@@ -24,7 +24,8 @@ Add it to `~/.claude/settings.json`:
         "matcher": "Edit|Write|MultiEdit|NotebookEdit|Bash|WrapUp|AskUserQuestion",
         "hooks": [{ "type": "command", "command": "tupe-hooks" }]
       }
-    ]
+    ],
+    "Stop": [{ "hooks": [{ "type": "command", "command": "tupe-hooks" }] }]
   }
 }
 ```
@@ -33,7 +34,7 @@ Add it to `~/.claude/settings.json`:
 
 1. Write the hook as a library with a function `fn(&HookEvent) -> Result<Option<HookResponse>, String>`.
 2. Add the crate to `Cargo.toml` and one line to `HOOKS` in `src/main.rs`.
-3. Add its tools to the matcher and one row to the table above.
+3. Add its tools to the matcher, or its event, and one row to the table above.
 
 The hooks run in order, and the first block wins. If a hook fails, the call passes.
 
