@@ -1,9 +1,12 @@
 //! Runs every hook in [`HOOKS`] on one agent event. The first block wins.
 
+mod error;
+
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+use error::Error;
 use polyhook::response::serialize_response;
 use polyhook::types::{HookEvent, HookResponse};
 
@@ -29,9 +32,7 @@ const HOOKS: &[(&str, Hook)] = &[
 fn main() -> ExitCode {
     let mut raw = Vec::new();
     if let Err(e) = std::io::stdin().read_to_end(&mut raw) {
-        return fail(&format!(
-            "cannot read the hook event on stdin, so no hook ran: {e}"
-        ));
+        return fail(&Error::Input(e).to_string());
     }
     // polyhook does not keep `cwd`, so it is read from the same bytes.
     let cwd = serde_json::from_slice::<serde_json::Value>(&raw)
