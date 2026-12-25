@@ -1,6 +1,7 @@
 //! Runs every hook in [`HOOKS`] on one agent event. The first block wins.
 
 mod error;
+mod refs_first;
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -20,6 +21,9 @@ const HOOKS: &[(&str, Hook)] = &[
     // First, so no other block hides this safety deny.
     ("bash-rm-guard", |event, cwd| {
         bash_rm_guard::decide(event, cwd).map_err(Into::into)
+    }),
+    ("refs-first", |event, _| {
+        refs_first::check(event).map_err(Into::into)
     }),
     ("rein-first", |event, _| {
         rein_first::check(event).map_err(Into::into)

@@ -1,4 +1,5 @@
 use assert_cmd::Command;
+use serde_json::json;
 use tempfile::TempDir;
 
 /// Builds a PreToolUse event. Inputs here never contain quotes, so `format!` is safe.
@@ -165,4 +166,104 @@ fn says_that_no_hook_ran_when_stdin_cannot_be_read() {
     assert_eq!(output.status.code(), Some(1));
     let stderr = String::from_utf8(output.stderr).unwrap();
     assert!(stderr.contains("so no hook ran"), "stderr: {stderr}");
+}
+
+/// Builds a real Claude Code PreToolUse event for any tool.
+fn tool_call(tool: &str, tool_input: serde_json::Value, session: &str) -> String {
+    json!({
+        "hook_event_name": "PreToolUse",
+        "tool_name": tool,
+        "tool_input": tool_input,
+        "session_id": session,
+    })
+    .to_string()
+}
+
+/// Runs the binary without `POLYHOOK_CALLER`, so polyhook must read the caller from the JSON.
+fn run_without_caller(state: &std::path::Path, input: &str) -> std::process::Output {
+    Command::cargo_bin("tupe-hooks")
+        .unwrap()
+        .env_remove("POLYHOOK_CALLER")
+        .env("XDG_STATE_HOME", state)
+        .write_stdin(input.to_string())
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn blocks_an_mcp_delete_once_and_passes_reads() {
+    let state = TempDir::new().unwrap();
+    let delete = tool_call("mcp__fideslayer__registry__delete_run", json!({}), "s1");
+
+    let first = String::from_utf8(run_without_caller(state.path(), &delete).stdout).unwrap();
+    assert!(first.contains(r#""permissionDecision":"deny""#), "{first}");
+    assert!(first.contains("points at each record"), "{first}");
+
+    let second = run_without_caller(state.path(), &delete);
+    assert_eq!(String::from_utf8(second.stdout).unwrap().trim(), "{}");
+
+    for tool in [
+        "mcp__fideslayer__registry__get_run",
+        "mcp__fideslayer__registry__unarchive_run",
+    ] {
+        let output = run_without_caller(state.path(), &tool_call(tool, json!({}), "s1"));
+        assert_eq!(
+            String::from_utf8(output.stdout).unwrap().trim(),
+            "{}",
+            "{tool}"
+        );
+    }
+}
+
+#[test]
+fn blocks_each_gh_or_curl_delete_however_it_is_wrapped() {
+    let cases = [
+        ("for id in 1 2; do gh issue delete $id; done", true),
+        ("gh repo delete owner/name --yes", true),
+        ("rtk gh release delete v1", true),
+        ("env GH_TOKEN=x gh issue delete 3", true),
+        ("echo 4 | xargs gh issue delete", true),
+        ("gh api -X DELETE repos/owner/name/issues/comments/1", true),
+        ("gh api --method=DELETE repos/owner/name", true),
+        ("curl -X DELETE https://api.example.test/item", true),
+        ("gh pr view 1", false),
+        ("gh api repos/owner/name", false),
+    ];
+    for (command, blocks) in cases {
+        let state = TempDir::new().unwrap();
+        let input = tool_call("Bash", json!({ "command": command }), "s1");
+
+        let first = String::from_utf8(run(state.path(), &input).stdout).unwrap();
+        assert_eq!(
+            first.contains("points at each record"),
+            blocks,
+            "{command}: {first}"
+        );
+        if blocks {
+            let second = run(state.path(), &input);
+            assert_eq!(
+                String::from_utf8(second.stdout).unwrap().trim(),
+                "{}",
+                "{command}"
+            );
+        }
+    }
+}
+
+#[test]
+fn each_kind_of_delete_blocks_once_per_session() {
+    let state = TempDir::new().unwrap();
+    let blocked: Vec<bool> = [
+        "gh issue delete 1",
+        "gh release delete v1",
+        "gh issue delete 2",
+    ]
+    .into_iter()
+    .map(|command| {
+        let input = tool_call("Bash", json!({ "command": command }), "s1");
+        let stdout = String::from_utf8(run(state.path(), &input).stdout).unwrap();
+        stdout.contains("points at each record")
+    })
+    .collect();
+    assert_eq!(blocked, [true, true, false]);
 }
