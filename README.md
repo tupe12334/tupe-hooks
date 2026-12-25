@@ -6,6 +6,7 @@ One binary that runs all of my AI agent hooks.
 
 | Hook | What it does | Matcher or event |
 | --- | --- | --- |
+| [bash-rm-guard](https://github.com/tupe12334/bash-rm-guard) | Blocks a `Bash` command that would open a "Dangerous rm" or parse approval prompt, and tells the agent another way | `Bash` |
 | [rein-first](https://github.com/tupe12334/rein-first) | Blocks the first call or final question that needs the user, and sends the agent to the rein programs | `WrapUp\|AskUserQuestion`, `Stop` |
 | [finished-line](https://github.com/tupe12334/finished-line) | Blocks a Stop after a turn that did work and has no status-emoji `Finished:` line | `Stop` |
 

@@ -111,3 +111,15 @@ fn runs_finished_line_on_stop() {
         "stderr: {stderr}"
     );
 }
+
+#[test]
+fn runs_bash_rm_guard_with_the_cwd() {
+    let state = TempDir::new().unwrap();
+    // Parsed only. The command is never run, so no file is touched.
+    let input = r#"{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"rm -rf /tmp/a"},"cwd":"/tmp/a/b","session_id":"s1"}"#;
+    let stdout = String::from_utf8(run(state.path(), input).stdout).unwrap();
+    assert!(
+        stdout.contains("working directory or its ancestor"),
+        "{stdout}"
+    );
+}
