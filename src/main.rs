@@ -34,9 +34,12 @@ fn main() -> ExitCode {
                 if !errors.is_empty() {
                     eprintln!("tupe-hooks: {}", errors.join("; "));
                 }
-                return match polyhook::respond(&block) {
-                    Ok(()) => ExitCode::SUCCESS,
-                    Err(e) => fail(&event.session_id, &e.to_string()),
+                return match block_json(&block, &errors) {
+                    Ok(json) => {
+                        println!("{json}");
+                        ExitCode::SUCCESS
+                    }
+                    Err(e) => fail(&event.session_id, &e),
                 };
             }
             Ok(None) => {}
@@ -54,6 +57,17 @@ fn main() -> ExitCode {
         serialize_response(&HookResponse::approve(), &event.caller)
     );
     ExitCode::SUCCESS
+}
+
+/// Earlier hook errors go in `systemMessage`, so a block does not hide them.
+fn block_json(block: &HookResponse, errors: &[String]) -> Result<String, String> {
+    let mut buf = Vec::new();
+    polyhook::respond_to(&mut buf, block)?;
+    let mut value: serde_json::Value = serde_json::from_slice(&buf).map_err(|e| e.to_string())?;
+    if !errors.is_empty() {
+        value["systemMessage"] = errors.join("; ").into();
+    }
+    Ok(value.to_string())
 }
 
 /// Exit 1 is a non-blocking error: a broken hook must never lock the agent out.
