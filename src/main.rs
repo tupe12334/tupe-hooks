@@ -16,7 +16,8 @@ use polyhook::types::{HookEvent, HookResponse};
 type Hook =
     fn(&HookEvent, Option<&Path>) -> Result<Option<HookResponse>, Box<dyn std::error::Error>>;
 
-/// To add a hook, add its crate to `Cargo.toml` and one line here.
+/// A hook is a crate, or a module in this repository when it is a small rule of this binary.
+/// Add one line here for each hook.
 const HOOKS: &[(&str, Hook)] = &[
     // First, so no other block hides this safety deny.
     ("bash-rm-guard", |event, cwd| {

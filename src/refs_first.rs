@@ -1,10 +1,11 @@
 //! Blocks the first destructive data call until the agent lists what points at each record.
 
 use std::fs;
-use std::io::ErrorKind;
+use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use crate::error::RefsFirstError;
 use polyhook::types::{HookEvent, HookEventEvent, HookResponse};
 
 /// After this time the next call is a first call again.
@@ -27,7 +28,7 @@ Include links on pull requests, check and report URLs, shared links, other recor
 ///
 /// When the state folder cannot be used. Let the call pass then, or the agent
 /// can never delete anything.
-pub fn check(event: &HookEvent) -> Result<Option<HookResponse>, String> {
+pub fn check(event: &HookEvent) -> Result<Option<HookResponse>, RefsFirstError> {
     if event.event != HookEventEvent::ToolBefore {
         return Ok(None);
     }
@@ -91,7 +92,8 @@ fn sets_delete(words: &[&str]) -> bool {
                 .or_else(|| other.strip_prefix("--method="))
                 .or_else(|| other.strip_prefix("-X")),
         };
-        method == Some("DELETE")
+        // HTTP methods are case-sensitive on the wire, but curl and gh accept `delete`.
+        method.is_some_and(|m| m.eq_ignore_ascii_case("DELETE"))
     })
 }
 
@@ -101,7 +103,7 @@ fn marker_key(event: &HookEvent, kind: &str) -> String {
     format!("{}.{agent}.{kind}", event.session_id)
 }
 
-fn state_dir() -> Result<PathBuf, String> {
+fn state_dir() -> Result<PathBuf, RefsFirstError> {
     // The XDG spec says to ignore a relative path.
     let xdg = std::env::var_os("XDG_STATE_HOME")
         .map(PathBuf::from)
@@ -109,34 +111,59 @@ fn state_dir() -> Result<PathBuf, String> {
     let state = match xdg {
         Some(path) => path,
         None => std::env::home_dir()
-            .ok_or("no home directory")?
+            .ok_or(RefsFirstError::NoHome)?
             .join(".local/state"),
     };
     Ok(state.join("tupe-hooks").join("refs-first"))
 }
 
 /// Returns true for the first call of `key` since the last reset.
-fn is_first_call(dir: &Path, key: &str) -> Result<bool, String> {
-    let fail = |e: std::io::Error| format!("{}: {e}", dir.display());
-    fs::create_dir_all(dir).map_err(fail)?;
-    remove_expired(dir).map_err(fail)?;
+fn is_first_call(dir: &Path, key: &str) -> Result<bool, RefsFirstError> {
+    fs::create_dir_all(dir).map_err(|source| RefsFirstError::CreateDir {
+        path: dir.to_path_buf(),
+        source,
+    })?;
+    remove_expired(dir)?;
+    let marker = dir.join(file_name(key));
     // `create_new` is atomic, so only one of two calls at once is the first.
-    match fs::File::create_new(dir.join(file_name(key))) {
+    match fs::File::create_new(&marker) {
         Ok(_) => Ok(true),
         Err(e) if e.kind() == ErrorKind::AlreadyExists => Ok(false),
-        Err(e) => Err(fail(e)),
+        Err(source) => Err(RefsFirstError::WriteMarker {
+            path: marker,
+            source,
+        }),
     }
 }
 
-fn remove_expired(dir: &Path) -> std::io::Result<()> {
-    for entry in fs::read_dir(dir)?.flatten() {
-        let expired = entry
+/// Removes the markers older than `RESET_AFTER`. This is a copy of the marker
+/// logic in rein-first `src/blocker.rs`, because that module is private there.
+fn remove_expired(dir: &Path) -> Result<(), RefsFirstError> {
+    let old = |path: &Path, source| RefsFirstError::CleanOld {
+        path: path.to_path_buf(),
+        source,
+    };
+    for entry in fs::read_dir(dir).map_err(|e| old(dir, e))? {
+        let entry = entry.map_err(|e| old(dir, e))?;
+        let path = entry.path();
+        let age = entry
             .metadata()
             .and_then(|meta| meta.modified())
-            .is_ok_and(|time| time.elapsed().is_ok_and(|age| age >= RESET_AFTER));
-        if expired {
+            .and_then(|time| time.elapsed().map_err(io::Error::other));
+        let age = match age {
+            Ok(age) => age,
+            // Another call can remove the marker first.
+            Err(e) if e.kind() == ErrorKind::NotFound => continue,
+            Err(e) => return Err(old(&path, e)),
+        };
+        if age < RESET_AFTER {
+            continue;
+        }
+        if let Err(e) = fs::remove_file(&path) {
             // Another call can remove the same file first.
-            let _ = fs::remove_file(entry.path());
+            if e.kind() != ErrorKind::NotFound {
+                return Err(old(&path, e));
+            }
         }
     }
     Ok(())

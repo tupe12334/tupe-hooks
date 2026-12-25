@@ -35,8 +35,8 @@ Add it to `~/.claude/settings.json`:
 
 ## Add a hook
 
-1. Write the hook as a library with a function `fn(&HookEvent) -> Result<Option<HookResponse>, Box<dyn std::error::Error>>`.
-2. Add the crate to `Cargo.toml` and one line to `HOOKS` in `src/main.rs`.
+1. Write the hook as a crate with a function `fn(&HookEvent) -> Result<Option<HookResponse>, Box<dyn std::error::Error>>`. A hook that is a small rule of this binary can be a module in `src/` instead.
+2. Add the crate to `Cargo.toml` or the module to `src/`, and one line to `HOOKS` in `src/main.rs`.
 3. Add its tools to the matcher, or its event, and one row to the table above.
 
 The hooks run in order, and the first block wins. A hook that does not handle an event returns nothing. If a hook fails, the call passes.

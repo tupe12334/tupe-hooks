@@ -66,6 +66,28 @@ fn a_broken_hook_does_not_block() {
 }
 
 #[test]
+fn a_state_folder_that_cannot_be_used_lets_the_delete_pass() {
+    let dir = TempDir::new().unwrap();
+    // A file where the state folder should be makes refs-first fail.
+    let state = dir.path().join("not-a-folder");
+    std::fs::write(&state, "").unwrap();
+
+    let input = tool_call("Bash", json!({ "command": "gh issue delete 1" }), "s1");
+    let output = run(&state, &input);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty());
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(
+        stderr.contains("tupe-hooks: refs-first:"),
+        "stderr: {stderr}"
+    );
+    assert!(
+        stderr.contains("the delete call was not checked"),
+        "stderr: {stderr}"
+    );
+}
+
+#[test]
 fn a_stop_that_asks_the_user_is_blocked_once() {
     let state = TempDir::new().unwrap();
     let input =
@@ -226,6 +248,7 @@ fn blocks_each_gh_or_curl_delete_however_it_is_wrapped() {
         ("gh api -X DELETE repos/owner/name/issues/comments/1", true),
         ("gh api --method=DELETE repos/owner/name", true),
         ("curl -X DELETE https://api.example.test/item", true),
+        ("curl -X delete https://api.example.test/item", true),
         ("gh pr view 1", false),
         ("gh api repos/owner/name", false),
     ];
