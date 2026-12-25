@@ -62,6 +62,18 @@ fn a_broken_hook_does_not_block() {
         stderr.contains("tupe-hooks: rein-first:"),
         "stderr: {stderr}"
     );
+    assert!(stderr.contains("(session: s1)"), "stderr: {stderr}");
+}
+
+#[test]
+fn unreadable_input_has_no_session_id() {
+    let output = run(TempDir::new().unwrap().path(), "not json");
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(
+        stderr.contains("(session: no session id)"),
+        "stderr: {stderr}"
+    );
 }
 
 #[test]

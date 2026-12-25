@@ -21,7 +21,7 @@ const HOOKS: &[(&str, Hook)] = &[
 fn main() -> ExitCode {
     let event = match polyhook::read() {
         Ok(event) => event,
-        Err(e) => return fail(&e.to_string()),
+        Err(e) => return fail("", &e.to_string()),
     };
     let mut errors = Vec::new();
     for (name, hook) in HOOKS {
@@ -32,7 +32,7 @@ fn main() -> ExitCode {
                 }
                 return match polyhook::respond(&block) {
                     Ok(()) => ExitCode::SUCCESS,
-                    Err(e) => fail(&e.to_string()),
+                    Err(e) => fail(&event.session_id, &e.to_string()),
                 };
             }
             Ok(None) => {}
@@ -41,7 +41,7 @@ fn main() -> ExitCode {
         }
     }
     if !errors.is_empty() {
-        return fail(&errors.join("; "));
+        return fail(&event.session_id, &errors.join("; "));
     }
     // Not `respond(approve)`: on Claude Code that is an explicit "allow", which
     // skips the permission flow. Without the event, polyhook stays neutral.
@@ -53,7 +53,12 @@ fn main() -> ExitCode {
 }
 
 /// Exit 1 is a non-blocking error: a broken hook must never lock the agent out.
-fn fail(message: &str) -> ExitCode {
-    eprintln!("tupe-hooks: {message}");
+fn fail(session: &str, message: &str) -> ExitCode {
+    let session = if session.is_empty() {
+        "no session id"
+    } else {
+        session
+    };
+    eprintln!("tupe-hooks: {message} (session: {session}). Next: fix the error, then retry.");
     ExitCode::from(1)
 }
