@@ -39,6 +39,10 @@ Add it to `~/.claude/settings.json`:
 
 The hooks run in order, and the first block wins. A hook that does not handle an event returns nothing. If a hook fails, the call passes.
 
+## Related projects
+
+- [moadim](https://moadim.io/) — loop engineering: build, schedule & run agent loops.
+
 ## License
 
 MIT or Apache-2.0, at your option.
