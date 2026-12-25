@@ -1,7 +1,10 @@
 //! Runs every hook in [`HOOKS`] on one agent event. The first block wins.
 
+mod error;
+
 use std::process::ExitCode;
 
+use error::Error;
 use polyhook::response::serialize_response;
 use polyhook::types::{HookEvent, HookResponse};
 
@@ -21,27 +24,25 @@ const HOOKS: &[(&str, Hook)] = &[
 fn main() -> ExitCode {
     let event = match polyhook::read() {
         Ok(event) => event,
-        Err(e) => return fail(&e.to_string()),
+        Err(e) => return fail(&[Error::Input(e)]),
     };
     let mut errors = Vec::new();
     for (name, hook) in HOOKS {
         match hook(&event) {
             Ok(Some(block)) => {
-                if !errors.is_empty() {
-                    eprintln!("tupe-hooks: {}", errors.join("; "));
-                }
+                report(&errors);
                 return match polyhook::respond(&block) {
                     Ok(()) => ExitCode::SUCCESS,
-                    Err(e) => fail(&e.to_string()),
+                    Err(e) => fail(&[Error::Output(e)]),
                 };
             }
             Ok(None) => {}
             // One broken hook must not stop the others.
-            Err(e) => errors.push(format!("{name}: {e}")),
+            Err(source) => errors.push(Error::Hook { name, source }),
         }
     }
     if !errors.is_empty() {
-        return fail(&errors.join("; "));
+        return fail(&errors);
     }
     // Not `respond(approve)`: on Claude Code that is an explicit "allow", which
     // skips the permission flow. Without the event, polyhook stays neutral.
@@ -53,7 +54,16 @@ fn main() -> ExitCode {
 }
 
 /// Exit 1 is a non-blocking error: a broken hook must never lock the agent out.
-fn fail(message: &str) -> ExitCode {
-    eprintln!("tupe-hooks: {message}");
+fn fail(errors: &[Error]) -> ExitCode {
+    report(errors);
     ExitCode::from(1)
+}
+
+fn report(errors: &[Error]) {
+    for error in errors {
+        eprintln!(
+            "tupe-hooks: {error}. This is our fault, not yours. \
+             The check is skipped and does not block the agent."
+        );
+    }
 }

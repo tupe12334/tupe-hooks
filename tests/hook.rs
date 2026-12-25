@@ -62,6 +62,10 @@ fn a_broken_hook_does_not_block() {
         stderr.contains("tupe-hooks: rein-first:"),
         "stderr: {stderr}"
     );
+    assert!(
+        stderr.contains("does not block the agent"),
+        "stderr: {stderr}"
+    );
 }
 
 #[test]

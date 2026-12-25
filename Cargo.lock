@@ -457,6 +457,7 @@ dependencies = [
  "polyhook",
  "rein-first",
  "tempfile",
+ "thiserror",
 ]
 
 [[package]]
