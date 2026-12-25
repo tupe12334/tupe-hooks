@@ -96,4 +96,18 @@ fn runs_finished_line_on_stop() {
     assert!(output.status.success());
     let stdout = String::from_utf8(output.stdout).unwrap();
     assert!(stdout.contains(r#""decision":"block""#), "{stdout}");
+    assert!(stdout.contains("Finished"), "{stdout}");
+
+    // A broken earlier hook is reported, and the later block still works.
+    let broken = TempDir::new().unwrap();
+    std::fs::write(broken.path().join("rein-first"), "").unwrap();
+    let output = run(broken.path(), &input.replace("done", "May I push?"));
+    assert!(output.status.success());
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(stdout.contains("Finished"), "{stdout}");
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(
+        stderr.contains("tupe-hooks: rein-first:"),
+        "stderr: {stderr}"
+    );
 }
