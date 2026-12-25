@@ -74,6 +74,10 @@ fn unreadable_input_has_no_session_id() {
         stderr.contains("(session: no session id)"),
         "stderr: {stderr}"
     );
+    assert!(
+        stderr.contains("skipped checks: rein-first, finished-line"),
+        "stderr: {stderr}"
+    );
 }
 
 #[test]

@@ -21,7 +21,11 @@ const HOOKS: &[(&str, Hook)] = &[
 fn main() -> ExitCode {
     let event = match polyhook::read() {
         Ok(event) => event,
-        Err(e) => return fail("", &e.to_string()),
+        Err(e) => {
+            let names: Vec<&str> = HOOKS.iter().map(|(name, _)| *name).collect();
+            let message = format!("input error: {e}; skipped checks: {}", names.join(", "));
+            return fail("", &message);
+        }
     };
     let mut errors = Vec::new();
     for (name, hook) in HOOKS {
