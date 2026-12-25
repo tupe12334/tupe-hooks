@@ -526,6 +526,7 @@ dependencies = [
  "rein-first",
  "serde_json",
  "tempfile",
+ "thiserror",
 ]
 
 [[package]]
