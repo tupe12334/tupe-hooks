@@ -1,5 +1,6 @@
 //! Runs every hook in [`HOOKS`] on one agent event. The first block wins.
 
+use std::io::Write;
 use std::process::ExitCode;
 
 use polyhook::response::serialize_response;
@@ -34,11 +35,8 @@ fn main() -> ExitCode {
                 if !errors.is_empty() {
                     eprintln!("tupe-hooks: {}", errors.join("; "));
                 }
-                return match block_json(&block, &errors) {
-                    Ok(json) => {
-                        println!("{json}");
-                        ExitCode::SUCCESS
-                    }
+                return match block_json(&block, &errors).and_then(|json| write_line(&json)) {
+                    Ok(()) => ExitCode::SUCCESS,
                     Err(e) => fail(&event.session_id, &e),
                 };
             }
@@ -52,11 +50,19 @@ fn main() -> ExitCode {
     }
     // Not `respond(approve)`: on Claude Code that is an explicit "allow", which
     // skips the permission flow. Without the event, polyhook stays neutral.
-    println!(
-        "{}",
-        serialize_response(&HookResponse::approve(), &event.caller)
-    );
-    ExitCode::SUCCESS
+    let approve = serialize_response(&HookResponse::approve(), &event.caller).to_string();
+    match write_line(&approve) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => fail(&event.session_id, &e),
+    }
+}
+
+/// Writes one line and flushes. A closed stdout is an error, not a panic.
+fn write_line(line: &str) -> Result<(), String> {
+    let mut out = std::io::stdout().lock();
+    let io_error = |e: std::io::Error| format!("cannot write the response: {e}");
+    writeln!(out, "{line}").map_err(io_error)?;
+    out.flush().map_err(io_error)
 }
 
 /// Earlier hook errors go in `systemMessage`, so a block does not hide them.
