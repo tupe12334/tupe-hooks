@@ -60,10 +60,13 @@ fn fail(errors: &[Error]) -> ExitCode {
 }
 
 fn report(errors: &[Error]) {
+    // One process is one hook run, so the time and the process id name the run.
+    let seconds = std::time::UNIX_EPOCH.elapsed().map_or(0, |t| t.as_secs());
+    let run_code = format!("{seconds}-{}", std::process::id());
     for error in errors {
         eprintln!(
             "tupe-hooks: {error}. This is our fault, not yours. \
-             The check is skipped and does not block the agent."
+             The check is skipped and does not block the agent. Run code: {run_code}"
         );
     }
 }
