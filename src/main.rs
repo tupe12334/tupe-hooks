@@ -6,10 +6,17 @@ use polyhook::response::serialize_response;
 use polyhook::types::{HookEvent, HookResponse};
 
 /// Returns a block, or `None` when the hook has nothing to say about the event.
-type Hook = fn(&HookEvent) -> Result<Option<HookResponse>, String>;
+type Hook = fn(&HookEvent) -> Result<Option<HookResponse>, Box<dyn std::error::Error>>;
 
 /// To add a hook, add its crate to `Cargo.toml` and one line here.
-const HOOKS: &[(&str, Hook)] = &[("rein-first", rein_first::check)];
+const HOOKS: &[(&str, Hook)] = &[
+    ("rein-first", |event| {
+        rein_first::check(event).map_err(Into::into)
+    }),
+    ("finished-line", |event| {
+        finished_line::check(event).map_err(Into::into)
+    }),
+];
 
 fn main() -> ExitCode {
     let event = match polyhook::read() {
@@ -20,6 +27,9 @@ fn main() -> ExitCode {
     for (name, hook) in HOOKS {
         match hook(&event) {
             Ok(Some(block)) => {
+                if !errors.is_empty() {
+                    eprintln!("tupe-hooks: {}", errors.join("; "));
+                }
                 return match polyhook::respond(&block) {
                     Ok(()) => ExitCode::SUCCESS,
                     Err(e) => fail(&e.to_string()),

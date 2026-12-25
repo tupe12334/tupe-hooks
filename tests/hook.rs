@@ -12,6 +12,7 @@ fn event(tool: &str, session: &str) -> String {
 fn run(state: &std::path::Path, input: &str) -> std::process::Output {
     Command::cargo_bin("tupe-hooks")
         .unwrap()
+        .env_remove("FINISHED_LINE_OFF")
         .env("XDG_STATE_HOME", state)
         .env("POLYHOOK_CALLER", "claude-code")
         .write_stdin(input.to_string())
@@ -74,4 +75,39 @@ fn a_stop_that_asks_the_user_is_blocked_once() {
 
     let second = run(state.path(), input);
     assert_eq!(String::from_utf8(second.stdout).unwrap().trim(), "{}");
+}
+
+#[test]
+fn runs_finished_line_on_stop() {
+    let state = TempDir::new().unwrap();
+    let transcript = state.path().join("transcript.jsonl");
+    std::fs::write(
+        &transcript,
+        r#"{"type":"user","turnOrigin":"human","message":{"content":"go"}}
+{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Edit"}]}}"#,
+    )
+    .unwrap();
+    let input = format!(
+        r#"{{"hook_event_name":"Stop","session_id":"s1","transcript_path":"{}","last_assistant_message":"done"}}"#,
+        transcript.display()
+    );
+
+    let output = run(state.path(), &input);
+    assert!(output.status.success());
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(stdout.contains(r#""decision":"block""#), "{stdout}");
+    assert!(stdout.contains("Finished"), "{stdout}");
+
+    // A broken earlier hook is reported, and the later block still works.
+    let broken = TempDir::new().unwrap();
+    std::fs::write(broken.path().join("rein-first"), "").unwrap();
+    let output = run(broken.path(), &input.replace("done", "May I push?"));
+    assert!(output.status.success());
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(stdout.contains("Finished"), "{stdout}");
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(
+        stderr.contains("tupe-hooks: rein-first:"),
+        "stderr: {stderr}"
+    );
 }
