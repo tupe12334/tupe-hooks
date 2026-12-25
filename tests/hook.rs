@@ -62,3 +62,16 @@ fn a_broken_hook_does_not_block() {
         "stderr: {stderr}"
     );
 }
+
+#[test]
+fn a_stop_that_asks_the_user_is_blocked_once() {
+    let state = TempDir::new().unwrap();
+    let input =
+        r#"{"hook_event_name":"Stop","session_id":"s1","last_assistant_message":"May I push?"}"#;
+
+    let first = String::from_utf8(run(state.path(), input).stdout).unwrap();
+    assert!(first.contains(r#""decision":"block""#), "{first}");
+
+    let second = run(state.path(), input);
+    assert_eq!(String::from_utf8(second.stdout).unwrap().trim(), "{}");
+}
