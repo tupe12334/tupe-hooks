@@ -51,16 +51,21 @@ fn destructive_kind(event: &HookEvent) -> Option<String> {
     }
     if tool == "bash" {
         let command = event.input.as_ref()?.get("command")?.as_str()?;
-        let mut parser = Parser::new();
-        parser
-            .set_language(&tree_sitter_bash::LANGUAGE.into())
-            .ok()?;
-        let tree = parser.parse(command, None)?;
-        return command_nodes(&tree)
-            .into_iter()
-            .find_map(|node| gh_or_curl_kind(node, command.as_bytes()));
+        return bash_kind(command);
     }
     None
+}
+
+/// The kind of the first `gh` or `curl` call in a bash script, or `None`.
+fn bash_kind(script: &str) -> Option<String> {
+    let mut parser = Parser::new();
+    parser
+        .set_language(&tree_sitter_bash::LANGUAGE.into())
+        .ok()?;
+    let tree = parser.parse(script, None)?;
+    command_nodes(&tree)
+        .into_iter()
+        .find_map(|node| gh_or_curl_kind(node, script.as_bytes()))
 }
 
 /// Every `command` node in source order. Loops, pipes, substitutions and lists hold them too.
@@ -85,16 +90,18 @@ fn gh_or_curl_kind(command: Node, source: &[u8]) -> Option<String> {
         .child_by_field_name("name")
         .into_iter()
         .chain(command.children_by_field_name("argument", &mut cursor));
-    let texts = nodes
-        .map(|node| {
-            node.utf8_text(source)
-                .map(|text| text.replace(['"', '\''], ""))
-        })
-        .collect::<Result<Vec<String>, _>>()
+    let raws = nodes
+        .map(|node| node.utf8_text(source))
+        .collect::<Result<Vec<&str>, _>>()
         .ok()?;
+    let texts: Vec<String> = raws
+        .iter()
+        .map(|raw| raw.replace(['"', '\''], ""))
+        .collect();
     let words: Vec<&str> = texts.iter().map(String::as_str).collect();
     words.iter().enumerate().find_map(|(i, word)| {
         let rest = &words[i + 1..];
+        let raw_rest = &raws[i + 1..];
         match (word.rsplit('/').next()?, rest) {
             ("gh", ["repo", verb, ..]) if matches!(*verb, "delete" | "archive" | "rename") => {
                 Some(format!("gh repo {verb}"))
@@ -103,9 +110,30 @@ fn gh_or_curl_kind(command: Node, source: &[u8]) -> Option<String> {
             ("gh", ["issue", "delete", ..]) => Some("gh issue delete".to_owned()),
             ("gh", ["api", ..]) if sets_delete(rest) => Some("gh api DELETE".to_owned()),
             ("curl", _) if sets_delete(rest) => Some("curl DELETE".to_owned()),
+            ("bash" | "sh" | "zsh", _) => {
+                let flag = rest.iter().position(|word| is_c_flag(word))?;
+                bash_kind(unquote(raw_rest.get(flag + 1)?))
+            }
+            ("eval", _) => {
+                let script = raw_rest.iter().copied().map(unquote).collect::<Vec<_>>();
+                bash_kind(&script.join(" "))
+            }
             _ => None,
         }
     })
+}
+
+/// True for a short-option group that holds `c`, as `-c` or `-lc` does.
+fn is_c_flag(word: &str) -> bool {
+    word.strip_prefix('-')
+        .is_some_and(|group| !group.starts_with('-') && group.contains('c'))
+}
+
+/// Removes one pair of quotes around a word, so the script keeps its inner quotes.
+fn unquote(raw: &str) -> &str {
+    raw.strip_prefix(['"', '\''])
+        .and_then(|inner| inner.strip_suffix(['"', '\'']))
+        .unwrap_or(raw)
 }
 
 /// True when the words set the HTTP method to DELETE, as `-X DELETE`,
