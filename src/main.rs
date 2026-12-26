@@ -32,7 +32,7 @@ const HOOKS: &[(&str, Hook)] = &[
 fn main() -> ExitCode {
     let mut raw = Vec::new();
     if let Err(e) = std::io::stdin().read_to_end(&mut raw) {
-        return fail(&Error::Input(e).to_string());
+        return fail("input", "input", &Error::Input(e).to_string());
     }
     // polyhook does not keep `cwd`, so it is read from the same bytes.
     let cwd = serde_json::from_slice::<serde_json::Value>(&raw)
@@ -40,27 +40,26 @@ fn main() -> ExitCode {
         .and_then(|value| value.get("cwd")?.as_str().map(PathBuf::from));
     let event = match polyhook::read_from(&mut raw.as_slice()) {
         Ok(event) => event,
-        Err(e) => return fail(&e.to_string()),
+        Err(e) => return fail("input", "input", &e.to_string()),
     };
     let mut errors = Vec::new();
     for (name, hook) in HOOKS {
         match hook(&event, cwd.as_deref()) {
             Ok(Some(block)) => {
-                if !errors.is_empty() {
-                    eprintln!("tupe-hooks: {}", errors.join("; "));
-                }
+                report(&errors);
                 return match polyhook::respond(&block) {
                     Ok(()) => ExitCode::SUCCESS,
-                    Err(e) => fail(&e.to_string()),
+                    Err(e) => fail("output", "output", &e.to_string()),
                 };
             }
             Ok(None) => {}
             // One broken hook must not stop the others.
-            Err(e) => errors.push(format!("{name}: {e}")),
+            Err(e) => errors.push((*name, e.to_string())),
         }
     }
     if !errors.is_empty() {
-        return fail(&errors.join("; "));
+        report(&errors);
+        return ExitCode::from(1);
     }
     // Not `respond(approve)`: on Claude Code that is an explicit "allow", which
     // skips the permission flow. Without the event, polyhook stays neutral.
@@ -71,8 +70,21 @@ fn main() -> ExitCode {
     ExitCode::SUCCESS
 }
 
+/// One error line: the level, the hook, the kind, then the message on one line.
+fn error_line(hook: &str, kind: &str, message: &str) -> String {
+    let message = message.replace('\n', " ");
+    format!("tupe-hooks: level=error hook={hook} kind={kind} {message}")
+}
+
+/// Prints one error line for each failed hook.
+fn report(errors: &[(&str, String)]) {
+    for (name, message) in errors {
+        eprintln!("{}", error_line(name, "hook", message));
+    }
+}
+
 /// Exit 1 is a non-blocking error: a broken hook must never lock the agent out.
-fn fail(message: &str) -> ExitCode {
-    eprintln!("tupe-hooks: {message}");
+fn fail(hook: &str, kind: &str, message: &str) -> ExitCode {
+    eprintln!("{}", error_line(hook, kind, message));
     ExitCode::from(1)
 }
