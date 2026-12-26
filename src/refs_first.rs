@@ -5,14 +5,13 @@ use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use tree_sitter::{Node, Parser, Tree};
+
 use crate::error::RefsFirstError;
 use polyhook::types::{HookEvent, HookEventEvent, HookResponse};
 
 /// After this time the next call is a first call again.
 const RESET_AFTER: Duration = Duration::from_secs(30 * 60);
-
-/// Characters that end one shell command segment.
-const SEPARATORS: [char; 9] = [';', '&', '|', '(', ')', '{', '}', '`', '\n'];
 
 const MESSAGE: &str = "\
 Before you delete, archive or move a record, list every link or reference that points at each record.
@@ -52,20 +51,48 @@ fn destructive_kind(event: &HookEvent) -> Option<String> {
     }
     if tool == "bash" {
         let command = event.input.as_ref()?.get("command")?.as_str()?;
-        return command
-            .split(|c: char| SEPARATORS.contains(&c))
-            .find_map(gh_or_curl_kind);
+        let mut parser = Parser::new();
+        parser
+            .set_language(&tree_sitter_bash::LANGUAGE.into())
+            .ok()?;
+        let tree = parser.parse(command, None)?;
+        return command_nodes(&tree)
+            .into_iter()
+            .find_map(|node| gh_or_curl_kind(node, command.as_bytes()));
     }
     None
 }
 
-/// Finds a `gh` or `curl` call anywhere in one command segment, so a loop,
-/// `xargs`, an `env` prefix or `rtk gh` does not hide it.
-fn gh_or_curl_kind(segment: &str) -> Option<String> {
-    let words: Vec<&str> = segment
-        .split_whitespace()
-        .map(|word| word.trim_matches(['"', '\'']))
-        .collect();
+/// Every `command` node in source order. Loops, pipes, substitutions and lists hold them too.
+fn command_nodes(tree: &Tree) -> Vec<Node<'_>> {
+    let mut found = Vec::new();
+    let mut stack = vec![tree.root_node()];
+    while let Some(node) = stack.pop() {
+        if node.kind() == "command" {
+            found.push(node);
+        }
+        let mut cursor = node.walk();
+        stack.extend(node.children(&mut cursor));
+    }
+    found
+}
+
+/// Finds a `gh` or `curl` call in one command, so `xargs`, an `env` prefix or `rtk gh` does not hide it.
+/// Quotes are removed from each word, but a quoted text stays one word.
+fn gh_or_curl_kind(command: Node, source: &[u8]) -> Option<String> {
+    let mut cursor = command.walk();
+    let nodes = command
+        .child_by_field_name("name")
+        .into_iter()
+        .chain(command.children_by_field_name("argument", &mut cursor));
+    let texts = nodes
+        .map(|node| {
+            node.utf8_text(source)
+                .map(|text| text.replace(['"', '\''], ""))
+        })
+        .collect::<Result<Vec<String>, _>>()
+        .ok()?;
+    let words: Vec<&str> = texts.iter().map(String::as_str).collect();
     words.iter().enumerate().find_map(|(i, word)| {
         let rest = &words[i + 1..];
         match (word.rsplit('/').next()?, rest) {
@@ -82,19 +109,36 @@ fn gh_or_curl_kind(segment: &str) -> Option<String> {
 }
 
 /// True when the words set the HTTP method to DELETE, as `-X DELETE`,
-/// `--method=DELETE` or `-XDELETE` do.
+/// `-sX DELETE`, `-XDELETE`, `-sXDELETE` or `--method=DELETE` do.
 fn sets_delete(words: &[&str]) -> bool {
-    words.iter().enumerate().any(|(i, word)| {
-        let method = match *word {
-            "-X" | "--request" | "--method" => words.get(i + 1).copied(),
-            other => other
-                .strip_prefix("--request=")
-                .or_else(|| other.strip_prefix("--method="))
-                .or_else(|| other.strip_prefix("-X")),
-        };
+    (0..words.len()).any(|i| {
         // HTTP methods are case-sensitive on the wire, but curl and gh accept `delete`.
-        method.is_some_and(|m| m.eq_ignore_ascii_case("DELETE"))
+        method_at(words, i).is_some_and(|m| m.eq_ignore_ascii_case("DELETE"))
     })
+}
+
+/// The method that the word at `i` sets, or `None`. In a short-flag group `X`
+/// takes the rest of the word, or the next word when the group ends there.
+fn method_at<'a>(words: &[&'a str], i: usize) -> Option<&'a str> {
+    let word = words[i];
+    if let Some(method) = word
+        .strip_prefix("--request=")
+        .or_else(|| word.strip_prefix("--method="))
+    {
+        return Some(method);
+    }
+    if matches!(word, "--request" | "--method") {
+        return words.get(i + 1).copied();
+    }
+    let group = word
+        .strip_prefix('-')
+        .filter(|group| !group.starts_with('-'))?;
+    let after_x = group.split_once('X')?.1;
+    if after_x.is_empty() {
+        words.get(i + 1).copied()
+    } else {
+        Some(after_x)
+    }
 }
 
 /// One marker per session, agent and kind of call. A subagent shares the session id.

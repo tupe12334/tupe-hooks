@@ -274,6 +274,12 @@ fn blocks_each_gh_or_curl_delete_however_it_is_wrapped() {
         ("gh api --method=DELETE repos/owner/name", true),
         ("curl -X DELETE https://api.example.test/item", true),
         ("curl -X delete https://api.example.test/item", true),
+        ("curl -sX DELETE https://api.example.test/item", true),
+        (
+            "curl -H 'A: a;b' -X DELETE https://api.example.test/item",
+            true,
+        ),
+        ("echo \"gh repo delete x\"", false),
         ("gh pr view 1", false),
         ("gh api repos/owner/name", false),
     ];
