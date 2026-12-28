@@ -1,6 +1,7 @@
 //! Runs every hook in [`HOOKS`] on one agent event. The first block wins.
 
 mod error;
+mod refs_first;
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -15,11 +16,15 @@ use polyhook::types::{HookEvent, HookResponse};
 type Hook =
     fn(&HookEvent, Option<&Path>) -> Result<Option<HookResponse>, Box<dyn std::error::Error>>;
 
-/// To add a hook, add its crate to `Cargo.toml` and one line here.
+/// A hook is a crate, or a module in this repository when it is a small rule of this binary.
+/// Add one line here for each hook.
 const HOOKS: &[(&str, Hook)] = &[
     // First, so no other block hides this safety deny.
     ("bash-rm-guard", |event, cwd| {
         bash_rm_guard::decide(event, cwd).map_err(Into::into)
+    }),
+    ("refs-first", |event, _| {
+        refs_first::check(event).map_err(Into::into)
     }),
     ("rein-first", |event, _| {
         rein_first::check(event).map_err(Into::into)
@@ -49,7 +54,7 @@ fn main() -> ExitCode {
                 if !errors.is_empty() {
                     eprintln!("tupe-hooks: {}", errors.join("; "));
                 }
-                return match polyhook::respond(&block) {
+                return match polyhook::respond(&with_errors(block, &errors)) {
                     Ok(()) => ExitCode::SUCCESS,
                     Err(e) => fail(&e.to_string()),
                 };
@@ -69,6 +74,16 @@ fn main() -> ExitCode {
         serialize_response(&HookResponse::approve(), &event.caller)
     );
     ExitCode::SUCCESS
+}
+
+/// Adds the errors of earlier hooks to a block reason, so the agent sees them.
+fn with_errors(block: HookResponse, errors: &[String]) -> HookResponse {
+    match block {
+        HookResponse::BlockResponse(b) if !errors.is_empty() => {
+            HookResponse::block(&format!("{}\ntupe-hooks: {}", b.message, errors.join("; ")))
+        }
+        other => other,
+    }
 }
 
 /// Exit 1 is a non-blocking error: a broken hook must never lock the agent out.
