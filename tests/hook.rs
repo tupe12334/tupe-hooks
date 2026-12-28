@@ -59,7 +59,7 @@ fn a_broken_hook_does_not_block() {
     assert!(output.stdout.is_empty());
     let stderr = String::from_utf8(output.stderr).unwrap();
     assert!(
-        stderr.contains("tupe-hooks: rein-first:"),
+        stderr.contains("tupe-hooks: level=error hook=rein-first kind=hook "),
         "stderr: {stderr}"
     );
 }
@@ -107,7 +107,7 @@ fn runs_finished_line_on_stop() {
     assert!(stdout.contains("Finished"), "{stdout}");
     let stderr = String::from_utf8(output.stderr).unwrap();
     assert!(
-        stderr.contains("tupe-hooks: rein-first:"),
+        stderr.contains("tupe-hooks: level=error hook=rein-first kind=hook "),
         "stderr: {stderr}"
     );
 }
@@ -171,7 +171,9 @@ fn reports_a_check_that_could_not_run() {
     assert_eq!(output.status.code(), Some(1));
     let stderr = String::from_utf8(output.stderr).unwrap();
     assert!(
-        stderr.contains("tupe-hooks: bash-rm-guard: cannot run the `bash` syntax check"),
+        stderr.contains(
+            "tupe-hooks: level=error hook=bash-rm-guard kind=hook cannot run the `bash` syntax check"
+        ),
         "stderr: {stderr}"
     );
 }
@@ -186,5 +188,9 @@ fn says_that_no_hook_ran_when_stdin_cannot_be_read() {
         .unwrap();
     assert_eq!(output.status.code(), Some(1));
     let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(
+        stderr.starts_with("tupe-hooks: level=error hook=input kind=input "),
+        "stderr: {stderr}"
+    );
     assert!(stderr.contains("so no hook ran"), "stderr: {stderr}");
 }
