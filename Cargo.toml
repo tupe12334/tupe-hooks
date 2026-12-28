@@ -12,7 +12,7 @@ publish = false
 
 [dependencies]
 bash-rm-guard = { git = "https://github.com/tupe12334/bash-rm-guard", tag = "tupe-hooks-pin-3" }
-finished-line = { git = "https://github.com/tupe12334/finished-line", rev = "c81bdc33054e21d7337e2750fbb7a10359c30cbe" }
+finished-line = { git = "https://github.com/tupe12334/finished-line", rev = "eb27b489d909b8f5a9d6c825f14f6e63e2f6f7c1" }
 polyhook = "0.2.1"
 rein-first = { git = "https://github.com/tupe12334/rein-first", tag = "v0.3.0" }
 serde_json = "1"
