@@ -113,6 +113,28 @@ fn runs_finished_line_on_stop() {
 }
 
 #[test]
+fn accepts_a_finished_line_that_waits_for_the_owner() {
+    let state = TempDir::new().unwrap();
+    let transcript = state.path().join("transcript.jsonl");
+    std::fs::write(
+        &transcript,
+        r#"{"type":"user","turnOrigin":"human","message":{"content":"go"}}
+{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Edit"}]}}"#,
+    )
+    .unwrap();
+    // `\\n` keeps the newline escaped inside the JSON string.
+    let message = "Edit done.\\n🙋 Finished: NO, waiting for the owner: which branch to use";
+    let input = format!(
+        r#"{{"hook_event_name":"Stop","session_id":"s1","transcript_path":"{}","last_assistant_message":"{message}"}}"#,
+        transcript.display()
+    );
+
+    let output = run(state.path(), &input);
+    assert!(output.status.success());
+    assert_eq!(String::from_utf8(output.stdout).unwrap().trim(), "{}");
+}
+
+#[test]
 fn runs_bash_rm_guard_with_the_cwd() {
     let state = TempDir::new().unwrap();
     // Parsed only. The command is never run, so no file is touched.
