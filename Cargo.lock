@@ -113,7 +113,7 @@ checksum = "4bdf85a5bc8b49a7a104626cda0d7687a65acf630529b5486b88f92a0d1160c1"
 [[package]]
 name = "finished-line"
 version = "0.1.0"
-source = "git+https://github.com/tupe12334/finished-line?rev=c81bdc33054e21d7337e2750fbb7a10359c30cbe#c81bdc33054e21d7337e2750fbb7a10359c30cbe"
+source = "git+https://github.com/tupe12334/finished-line?rev=eb27b489d909b8f5a9d6c825f14f6e63e2f6f7c1#eb27b489d909b8f5a9d6c825f14f6e63e2f6f7c1"
 dependencies = [
  "polyhook",
  "regex",
