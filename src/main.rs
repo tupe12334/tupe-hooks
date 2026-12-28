@@ -46,9 +46,7 @@ fn main() -> ExitCode {
     for (name, hook) in HOOKS {
         match hook(&event, cwd.as_deref()) {
             Ok(Some(block)) => {
-                if !errors.is_empty() {
-                    eprintln!("tupe-hooks: {}", errors.join("; "));
-                }
+                report(&errors);
                 return match polyhook::respond(&block) {
                     Ok(()) => ExitCode::SUCCESS,
                     Err(e) => fail(&e.to_string()),
@@ -60,7 +58,8 @@ fn main() -> ExitCode {
         }
     }
     if !errors.is_empty() {
-        return fail(&errors.join("; "));
+        report(&errors);
+        return ExitCode::from(1);
     }
     // Not `respond(approve)`: on Claude Code that is an explicit "allow", which
     // skips the permission flow. Without the event, polyhook stays neutral.
@@ -69,6 +68,13 @@ fn main() -> ExitCode {
         serialize_response(&HookResponse::approve(), &event.caller)
     );
     ExitCode::SUCCESS
+}
+
+/// An error can have more than one line, so each hook error starts its own `tupe-hooks: ` line.
+fn report(errors: &[String]) {
+    for error in errors {
+        eprintln!("tupe-hooks: {error}");
+    }
 }
 
 /// Exit 1 is a non-blocking error: a broken hook must never lock the agent out.

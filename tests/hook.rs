@@ -113,6 +113,36 @@ fn runs_finished_line_on_stop() {
 }
 
 #[test]
+fn each_failed_hook_starts_its_own_line() {
+    // Plain files where the state folders should be make both hooks fail.
+    let state = TempDir::new().unwrap();
+    std::fs::write(state.path().join("rein-first"), "").unwrap();
+    std::fs::write(state.path().join("finished-line"), "").unwrap();
+    let work = TempDir::new().unwrap();
+    let transcript = work.path().join("transcript.jsonl");
+    std::fs::write(
+        &transcript,
+        r#"{"type":"user","turnOrigin":"human","message":{"content":"go"}}
+{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Edit"}]}}"#,
+    )
+    .unwrap();
+    // The question makes rein-first use its state.
+    let input = format!(
+        r#"{{"hook_event_name":"Stop","session_id":"s1","transcript_path":"{}","last_assistant_message":"May I push?"}}"#,
+        transcript.display()
+    );
+
+    let output = run(state.path(), &input);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty());
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    let lines: Vec<&str> = stderr.lines().collect();
+    let count = |prefix: &str| lines.iter().filter(|l| l.starts_with(prefix)).count();
+    assert_eq!(count("tupe-hooks: rein-first: "), 1, "stderr: {stderr}");
+    assert_eq!(count("tupe-hooks: finished-line: "), 1, "stderr: {stderr}");
+}
+
+#[test]
 fn accepts_a_finished_line_that_waits_for_the_owner() {
     let state = TempDir::new().unwrap();
     let transcript = state.path().join("transcript.jsonl");
