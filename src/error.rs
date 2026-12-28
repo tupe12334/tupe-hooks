@@ -1,22 +1,25 @@
-//! The failures of the binary that have their own type.
+//! Every failure of the binary, and what the reader of stderr must know.
 
-use std::fmt;
-use std::io;
-
-/// Why the binary stopped before a hook ran.
-#[derive(Debug)]
+/// Why a hook did not run or did not reach the agent.
+#[derive(Debug, thiserror::Error)]
 pub enum Error {
-    /// The hook event could not be read from stdin.
-    Input(io::Error),
-}
-
-impl fmt::Display for Error {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Input(e) => write!(
-                f,
-                "cannot read the hook event on stdin, so no hook ran: {e}"
-            ),
-        }
-    }
+    #[error(
+        "cannot read the hook event on stdin, so no hook ran. Check the hook registration. Cause: {0}"
+    )]
+    Input(#[source] std::io::Error),
+    /// A String, because polyhook returns one.
+    #[error(
+        "the hook event on stdin is not valid, so no hook ran. Check the hook registration. Cause: {0}"
+    )]
+    Event(String),
+    #[error(
+        "cannot write to stdout, so the reply did not reach the agent. Check the hook runner. Cause: {0}"
+    )]
+    Output(#[source] std::io::Error),
+    /// The source comes from the hook crate, which owns its own error type.
+    #[error("{name}: {source}")]
+    Hook {
+        name: &'static str,
+        source: Box<dyn std::error::Error>,
+    },
 }
