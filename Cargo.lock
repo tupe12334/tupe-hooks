@@ -299,8 +299,8 @@ dependencies = [
 
 [[package]]
 name = "rein-first"
-version = "0.3.1"
-source = "git+https://github.com/tupe12334/rein-first?rev=5c58f9641a1373677b55533bf92f59833c9237db#5c58f9641a1373677b55533bf92f59833c9237db"
+version = "0.3.2"
+source = "git+https://github.com/tupe12334/rein-first?rev=e19bea0c867e6a4f4395d817af32e221fb5e4975#e19bea0c867e6a4f4395d817af32e221fb5e4975"
 dependencies = [
  "polyhook",
 ]
