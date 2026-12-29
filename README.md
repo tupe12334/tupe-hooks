@@ -65,7 +65,17 @@ A pattern matches anywhere in the text after the command word.
 
 With no file, only the Docker rules work. They block `docker volume prune`, `docker volume rm` and `docker system prune` with `--volumes`.
 
-A file that cannot be read, or a line that is not a valid pattern, shows an error on stderr. The other lines and the other hooks still work.
+Check it. Send one made-up event as text. The command in it does not run:
+
+```sh
+echo '{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"unlink data-example/x"},"session_id":"check"}' | POLYHOOK_CALLER=claude-code tupe-hooks
+```
+
+The reply holds `"permissionDecision":"deny"` and the line of the file that matched. A reply of `{}` means that the file is missing, is in another folder, or has no pattern that matches.
+
+The hook has no way to allow one call. After a yes, the owner runs the command in their own terminal.
+
+A file that cannot be read, or a line that is not a valid pattern, shows an error on stderr. The error names the line. It never shows the pattern. A missing HOME also shows an error. The other lines and the other hooks still work.
 
 This is a check of the text of a command. It is not full protection.
 

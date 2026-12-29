@@ -658,9 +658,36 @@ fn protected_data_blocks_a_protected_path() {
     assert!(output.status.success());
     let reason = deny_reason(&output.stdout);
     assert!(reason.starts_with("protected-data:"), "{reason}");
-    assert!(reason.contains("deletes a protected path"), "{reason}");
+    assert!(
+        reason.contains("line 1 of ~/.claude/hooks/protected-paths.txt"),
+        "{reason}"
+    );
     assert!(reason.contains("explicit yes"), "{reason}");
+    assert!(reason.contains("in their own terminal"), "{reason}");
+    assert!(!reason.contains("data-example"), "{reason}");
     assert!(output.stderr.is_empty());
+}
+
+#[test]
+fn protected_data_reports_a_missing_home() {
+    // The fake `pnpm` passes, so no real `pnpm` runs. Only the Docker rule can match.
+    let bin = bin_with_pnpm();
+    let state = TempDir::new().unwrap();
+    let output = hook(state.path(), state.path(), PASS)
+        .env_remove("HOME")
+        .env("PATH", path_with(bin.path()))
+        .write_stdin(bash("docker volume prune"))
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let reason = deny_reason(&output.stdout);
+    assert!(reason.starts_with("protected-data:"), "{reason}");
+    assert!(reason.contains("the Docker volume rule"), "{reason}");
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(
+        stderr.contains("tupe-hooks: protected-data: HOME is not set"),
+        "stderr: {stderr}"
+    );
 }
 
 #[test]
@@ -675,7 +702,7 @@ fn protected_data_without_a_file_blocks_only_docker() {
     assert!(blocked.status.success());
     let reason = deny_reason(&blocked.stdout);
     assert!(reason.starts_with("protected-data:"), "{reason}");
-    assert!(reason.contains("deletes Docker volumes"), "{reason}");
+    assert!(reason.contains("the Docker volume rule"), "{reason}");
     assert!(blocked.stderr.is_empty());
 }
 
@@ -738,7 +765,11 @@ fn protected_data_reports_a_bad_line_and_keeps_the_good_ones() {
     let blocked = run_in(home.path(), &bash("rm data-example/file"));
     assert!(blocked.status.success());
     let reason = deny_reason(&blocked.stdout);
-    assert!(reason.contains("deletes a protected path"), "{reason}");
+    assert!(
+        reason.contains("line 2 of ~/.claude/hooks/protected-paths.txt"),
+        "{reason}"
+    );
     let stderr = String::from_utf8(blocked.stderr).unwrap();
     assert!(stderr.contains("protected-paths.txt:1"), "stderr: {stderr}");
+    assert!(!stderr.contains("data-("), "stderr: {stderr}");
 }

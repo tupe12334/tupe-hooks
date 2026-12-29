@@ -41,13 +41,13 @@ pub fn check(event: &HookEvent) -> Result<Option<HookResponse>, ProtectedPathsEr
         return Ok(None);
     };
     let (paths, faults) = protected_paths(env::var_os("HOME").as_deref());
-    if let Some(what) = verdict(command, &paths) {
+    if let Some(rule) = verdict(command, &paths) {
         for fault in &faults {
             // Ignored: `eprintln!` panics on a broken pipe, and that would lose the deny.
             let _ = writeln!(io::stderr(), "{}", crate::line(format!("{NAME}: {fault}")));
         }
         return Ok(Some(HookResponse::block(&format!(
-            "{NAME}: this command {what}. Ask the owner in chat and get an explicit yes first."
+            "{NAME}: the text of this command matches {rule}, which protects the owner's data. Ask the owner in chat and get an explicit yes first. This hook still blocks the command after a yes, so the owner must run it in their own terminal."
         ))));
     }
     if faults.is_empty() {
@@ -57,34 +57,50 @@ pub fn check(event: &HookEvent) -> Result<Option<HookResponse>, ProtectedPathsEr
     }
 }
 
-/// What the command does, when a rule matches. The paths come first.
-fn verdict(command: &str, paths: &[Regex]) -> Option<&'static str> {
-    if paths.iter().any(|path| path.is_match(command)) {
-        return Some("deletes a protected path");
+/// One rule of the paths file.
+struct PathRule {
+    /// The line in the file, from 1.
+    number: usize,
+    regex: Regex,
+}
+
+/// The rule that the command matches, as text that names the rule and never shows its pattern.
+/// The first path rule that matches wins. The Docker rule comes after the paths.
+fn verdict(command: &str, paths: &[PathRule]) -> Option<String> {
+    if let Some(rule) = paths.iter().find(|rule| rule.regex.is_match(command)) {
+        return Some(format!("line {} of ~/{PATHS}", rule.number));
     }
     let docker = Regex::new(DOCKER).expect("DOCKER is a valid regular expression");
     if docker.is_match(command) {
-        return Some("deletes Docker volumes");
+        return Some("the Docker volume rule".to_owned());
     }
     None
 }
 
 /// The rules of the paths file under HOME, and the faults of the file.
-/// No HOME, an empty HOME or a missing file gives no rules and no fault.
-fn protected_paths(home: Option<&OsStr>) -> (Vec<Regex>, Vec<PathsFault>) {
+/// A HOME that is not set or is empty is a fault. A missing file gives no rules and no fault.
+/// A path with nothing at it gives no fault, but a broken symbolic link does.
+fn protected_paths(home: Option<&OsStr>) -> (Vec<PathRule>, Vec<PathsFault>) {
     let Some(home) = home.filter(|home| !home.is_empty()) else {
-        return (Vec::new(), Vec::new());
+        return (Vec::new(), vec![PathsFault::NoHome]);
     };
     let path = PathBuf::from(home).join(PATHS);
     match fs::read(&path) {
         Ok(bytes) => parse(&path, &bytes),
-        Err(source) if source.kind() == ErrorKind::NotFound => (Vec::new(), Vec::new()),
+        // A broken symbolic link reads as not found, but something is there.
+        Err(source)
+            if source.kind() == ErrorKind::NotFound && fs::symlink_metadata(&path).is_err() =>
+        {
+            (Vec::new(), Vec::new())
+        }
         Err(source) => (Vec::new(), vec![PathsFault::Read { path, source }]),
     }
 }
 
 /// Reads one rule per line. A fault in one line does not stop the other lines.
-fn parse(path: &Path, bytes: &[u8]) -> (Vec<Regex>, Vec<PathsFault>) {
+fn parse(path: &Path, bytes: &[u8]) -> (Vec<PathRule>, Vec<PathsFault>) {
+    // A UTF-8 byte order mark is not part of the first pattern.
+    let bytes = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes);
     let mut rules = Vec::new();
     let mut faults = Vec::new();
     for (index, raw) in bytes.split(|&byte| byte == b'\n').enumerate() {
@@ -92,10 +108,10 @@ fn parse(path: &Path, bytes: &[u8]) -> (Vec<Regex>, Vec<PathsFault>) {
         let line = match std::str::from_utf8(raw) {
             Ok(line) => line.trim(),
             Err(source) => {
-                faults.push(PathsFault::Line {
+                faults.push(PathsFault::Encoding {
                     path: path.to_path_buf(),
                     number,
-                    source: Box::new(source),
+                    source,
                 });
                 continue;
             }
@@ -104,11 +120,11 @@ fn parse(path: &Path, bytes: &[u8]) -> (Vec<Regex>, Vec<PathsFault>) {
             continue;
         }
         match path_rule(line) {
-            Ok(rule) => rules.push(rule),
-            Err(source) => faults.push(PathsFault::Line {
+            Ok(regex) => rules.push(PathRule { number, regex }),
+            Err(source) => faults.push(PathsFault::Pattern {
                 path: path.to_path_buf(),
                 number,
-                source: Box::new(source),
+                source,
             }),
         }
     }
@@ -129,11 +145,15 @@ fn path_rule(pattern: &str) -> Result<Regex, regex::Error> {
 mod tests {
     use super::*;
 
-    const RM: &str = "deletes a protected path";
-    const DOCKER_WHAT: &str = "deletes Docker volumes";
+    const DOCKER_WHAT: &str = "the Docker volume rule";
 
-    /// The rules of one path, `data-example`, made by `parse`.
-    fn rules() -> Vec<Regex> {
+    /// The text of the rule on this line of the paths file.
+    fn rule_at(number: usize) -> String {
+        format!("line {number} of ~/{PATHS}")
+    }
+
+    /// The rules of one path, `data-example`, made by `parse`. It is on line 1.
+    fn rules() -> Vec<PathRule> {
         let (rules, faults) = parse(Path::new("protected-paths.txt"), b"data-example\n");
         assert!(faults.is_empty());
         rules
@@ -142,6 +162,7 @@ mod tests {
     #[test]
     fn blocks_a_protected_path() {
         let rules = rules();
+        let want = rule_at(1);
         let commands = [
             "rm -rf ~/data-example",
             "unlink ~/data-example/x",
@@ -163,7 +184,11 @@ mod tests {
             "find ~/data-example -exec  rm {} +",
         ];
         for command in commands {
-            assert_eq!(verdict(command, &rules), Some(RM), "{command}");
+            assert_eq!(
+                verdict(command, &rules).as_deref(),
+                Some(want.as_str()),
+                "{command}"
+            );
         }
     }
 
@@ -180,7 +205,11 @@ mod tests {
             "docker system prune -a\n--volumes",
         ];
         for command in commands {
-            assert_eq!(verdict(command, &rules), Some(DOCKER_WHAT), "{command}");
+            assert_eq!(
+                verdict(command, &rules).as_deref(),
+                Some(DOCKER_WHAT),
+                "{command}"
+            );
         }
     }
 
@@ -228,7 +257,7 @@ mod tests {
         assert!(faults.is_empty());
         assert_eq!(rules.len(), 1);
         assert_eq!(verdict("rm ~/other", &rules), None);
-        assert_eq!(verdict("rm ~/data-example", &rules), Some(RM));
+        assert_eq!(verdict("rm ~/data-example", &rules), Some(rule_at(4)));
     }
 
     #[test]
@@ -240,20 +269,50 @@ mod tests {
         let numbers: Vec<usize> = faults
             .iter()
             .map(|fault| match fault {
-                PathsFault::Line { number, .. } => *number,
-                PathsFault::Read { .. } => panic!("no read fault expected"),
+                PathsFault::Encoding { number, .. } | PathsFault::Pattern { number, .. } => *number,
+                PathsFault::Read { .. } | PathsFault::NoHome => panic!("no such fault expected"),
             })
             .collect();
         assert_eq!(numbers, [1, 2, 3]);
-        assert_eq!(verdict("rm ~/data-example", &rules), Some(RM));
+        // The pattern is private, so its text must not reach the message.
+        let text = faults[0].to_string();
+        assert!(text.contains("is not a usable pattern"), "{text}");
+        assert!(!text.contains("data-("), "{text}");
+        assert_eq!(verdict("rm ~/data-example", &rules), Some(rule_at(4)));
     }
 
     #[test]
     fn parse_protects_each_alternative() {
         let (rules, faults) = parse(Path::new("protected-paths.txt"), b"one|two\n");
         assert!(faults.is_empty());
-        assert_eq!(verdict("rm ~/one", &rules), Some(RM));
-        assert_eq!(verdict("rm ~/two", &rules), Some(RM));
+        assert_eq!(verdict("rm ~/one", &rules), Some(rule_at(1)));
+        assert_eq!(verdict("rm ~/two", &rules), Some(rule_at(1)));
         assert_eq!(verdict("ls one", &rules), None);
+    }
+
+    #[test]
+    fn parse_skips_a_byte_order_mark() {
+        let (rules, faults) = parse(
+            Path::new("protected-paths.txt"),
+            b"\xef\xbb\xbfdata-example\n",
+        );
+        assert!(faults.is_empty());
+        assert_eq!(verdict("rm ~/data-example", &rules), Some(rule_at(1)));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_broken_symbolic_link_is_a_read_fault() {
+        let home = tempfile::TempDir::new().unwrap();
+        let dir = home.path().join(".claude/hooks");
+        fs::create_dir_all(&dir).unwrap();
+        std::os::unix::fs::symlink(home.path().join("missing"), dir.join("protected-paths.txt"))
+            .unwrap();
+        let (rules, faults) = protected_paths(Some(home.path().as_os_str()));
+        assert!(rules.is_empty());
+        assert!(
+            matches!(faults.as_slice(), [PathsFault::Read { .. }]),
+            "{faults:?}"
+        );
     }
 }
