@@ -393,11 +393,11 @@ fn reports_a_package_that_exits_with_another_code() {
     let cases = [
         (
             "echo boom >&2; cat >/dev/null; exit 1",
-            "Cause: the package ended with exit code 1: boom",
+            "Cause: the package ended with exit status: 1: boom",
         ),
         (
             "cat >/dev/null; exit 127",
-            "Cause: the package ended with exit code 127",
+            "Cause: the package ended with exit status: 127",
         ),
     ];
     for (fake, line) in cases {
@@ -425,7 +425,7 @@ fn reports_a_package_stopped_by_a_signal() {
     assert_eq!(output.status.code(), Some(1));
     let stderr = String::from_utf8(output.stderr).unwrap();
     assert!(
-        stderr.contains("Cause: the package was stopped by a signal"),
+        stderr.contains("Cause: the package ended with signal: 15"),
         "stderr: {stderr}"
     );
 }
@@ -472,17 +472,39 @@ fn says_when_the_installed_folder_cannot_be_read_and_still_runs_pnpm() {
         return;
     }
     let fake_bin = bin_with_pnpm();
-    let output = hook(home.path(), state.path(), PASS)
-        .env("PATH", path_with(fake_bin.path()))
-        .write_stdin(event("Bash", "s1"))
-        .output()
-        .unwrap();
+    let run_pnpm = |fake: &str| {
+        hook(home.path(), state.path(), fake)
+            .env("PATH", path_with(fake_bin.path()))
+            .write_stdin(event("Bash", "s1"))
+            .output()
+            .unwrap()
+    };
+    let passed = run_pnpm(PASS);
+    let blocked = run_pnpm("echo nope >&2; cat >/dev/null; exit 2");
+    let failed = run_pnpm("cat >/dev/null; exit 1");
     // Restore the mode before the temporary folder is removed.
     std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
-    assert!(output.status.success());
-    let stderr = String::from_utf8(output.stderr).unwrap();
+
+    assert_eq!(passed.status.code(), Some(1));
+    let stderr = String::from_utf8(passed.stderr).unwrap();
     assert!(
-        stderr.contains("so pnpm runs the check"),
+        stderr.contains("pnpm ran the check in its place and did not block the call"),
+        "stderr: {stderr}"
+    );
+    assert!(!stderr.contains("check skipped"), "stderr: {stderr}");
+
+    assert!(blocked.status.success());
+    let reason = deny_reason(&blocked.stdout);
+    assert!(
+        reason.contains("nope") && reason.contains("pnpm ran because of this: cannot read"),
+        "{reason}"
+    );
+
+    assert_eq!(failed.status.code(), Some(1));
+    let stderr = String::from_utf8(failed.stderr).unwrap();
+    assert!(
+        stderr.contains("check skipped")
+            && stderr.contains("pnpm ran because of this: cannot read"),
         "stderr: {stderr}"
     );
 }

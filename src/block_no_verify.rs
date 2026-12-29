@@ -8,14 +8,14 @@ use std::io::{self, Read, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
-use std::sync::mpsc::{self, Receiver};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use polyhook::types::{HookEvent, HookEventEvent, HookResponse};
 use wait_timeout::ChildExt;
 
-use crate::error::BlockNoVerifyError;
+use crate::error::{BlockNoVerifyError, Blocked, Lookup, Stderr, StderrError};
 
 /// The package version, used by the `pnpm` fallback.
 pub(crate) const VERSION: &str = "1.4.10";
@@ -23,7 +23,7 @@ pub(crate) const VERSION: &str = "1.4.10";
 const INSTALLED: &str = ".local/share/block-no-verify/node_modules/.bin/block-no-verify";
 /// Under the 600 s default timeout of a Claude Code command hook, so this error shows first.
 pub(crate) const LIMIT: Duration = Duration::from_secs(570);
-/// The wait for stderr after exit 2, and for stdin after exit 0.
+/// The wait for stderr after exit 2 or a timeout, and for stdin after exit 0.
 const SHORT_WAIT: Duration = Duration::from_secs(1);
 
 /// The command that installs the package. The error texts name it.
@@ -32,12 +32,28 @@ pub(crate) fn install_command() -> String {
 }
 
 /// Returns a block when the package exits 2. Starts nothing for other events.
+/// A lookup error is returned after the result of `pnpm`, so the hook shows it.
 pub fn check(event: &HookEvent, raw: &[u8]) -> Result<Option<HookResponse>, BlockNoVerifyError> {
     if event.event != HookEventEvent::ToolBefore || !is_guarded(event.tool.as_deref()) {
         return Ok(None);
     }
-    let command = program(env::var_os("HOME").as_deref());
-    Ok(run(command, raw, LIMIT)?.map(|reason| HookResponse::block(&reason)))
+    let (command, lookup) = program(env::var_os("HOME").as_deref());
+    match (run(command, raw, LIMIT), lookup) {
+        (Ok(Some(mut blocked)), lookup) => {
+            blocked.lookup = lookup;
+            Ok(Some(HookResponse::block(&blocked.to_string())))
+        }
+        (Ok(None), None) => Ok(None),
+        (Ok(None), Some(lookup)) => Err(BlockNoVerifyError::Fallback {
+            lookup,
+            cause: None,
+        }),
+        (Err(cause), None) => Err(cause),
+        (Err(cause), Some(lookup)) => Err(BlockNoVerifyError::Fallback {
+            lookup,
+            cause: Some(Box::new(cause)),
+        }),
+    }
 }
 
 /// Bash and the GitHub tools. The match ignores case, so no spelling gets past it.
@@ -49,46 +65,39 @@ fn is_guarded(tool: Option<&str>) -> bool {
 }
 
 /// The installed package when it is an executable file, else the `pnpm` fallback.
-fn program(home: Option<&OsStr>) -> Command {
-    let installed = home
-        .filter(|home| !home.is_empty())
-        .map(|home| Path::new(home).join(INSTALLED))
-        .filter(|path| is_executable(path));
-    match installed {
-        Some(path) => Command::new(path),
-        None => {
-            let spec = format!("block-no-verify@{VERSION}");
-            let mut command = Command::new("pnpm");
-            // --silent keeps pnpm's progress off stderr, which would become part of the block reason.
-            command.args(["--silent", "dlx", spec.as_str()]);
-            command
+/// A lookup error comes back with the fallback.
+fn program(home: Option<&OsStr>) -> (Command, Option<Lookup>) {
+    let mut lookup = None;
+    if let Some(home) = home.filter(|home| !home.is_empty()) {
+        let path = Path::new(home).join(INSTALLED);
+        match is_executable(&path) {
+            Ok(true) => return (Command::new(path), None),
+            Ok(false) => {}
+            Err(source) => lookup = Some(Lookup { path, source }),
         }
     }
+    let spec = format!("block-no-verify@{VERSION}");
+    let mut command = Command::new("pnpm");
+    // --silent keeps pnpm's progress off stderr, which would become part of the block reason.
+    command.args(["--silent", "dlx", spec.as_str()]);
+    (command, lookup)
 }
 
-/// Whether `path` is an executable file. A failed lookup counts as no, not as an error:
-/// an error would skip the check, so `pnpm` runs it instead.
-fn is_executable(path: &Path) -> bool {
+/// Whether `path` is an executable file. A missing file is `false`. Other errors are returned.
+fn is_executable(path: &Path) -> io::Result<bool> {
     match fs::metadata(path) {
-        Ok(meta) => meta.is_file() && meta.permissions().mode() & 0o111 != 0,
-        Err(e) => {
-            if e.kind() != io::ErrorKind::NotFound {
-                eprintln!(
-                    "tupe-hooks: block-no-verify: cannot read {}, so pnpm runs the check: {e}",
-                    path.display()
-                );
-            }
-            false
-        }
+        Ok(meta) => Ok(meta.is_file() && meta.permissions().mode() & 0o111 != 0),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e),
     }
 }
 
-/// Runs `command` with `event` on stdin. `Ok(None)` passes, `Ok(Some(reason))` blocks.
+/// Runs `command` with `event` on stdin. `Ok(None)` passes, `Ok(Some(blocked))` blocks.
 fn run(
     mut command: Command,
     event: &[u8],
     limit: Duration,
-) -> Result<Option<String>, BlockNoVerifyError> {
+) -> Result<Option<Blocked>, BlockNoVerifyError> {
     let deadline = Instant::now() + limit;
     let program = command.get_program().to_string_lossy().into_owned();
     let mut child = command
@@ -115,9 +124,9 @@ fn run(
     let status = match child.wait_timeout(limit) {
         Ok(Some(status)) => status,
         Ok(None) => {
-            return Err(BlockNoVerifyError::TimedOut {
-                stop: stop(&mut child),
-            })
+            let stop = stop(&mut child);
+            let stderr = collect(&stderr_rx, Instant::now() + SHORT_WAIT);
+            return Err(BlockNoVerifyError::TimedOut { stderr, stop });
         }
         Err(source) => {
             return Err(BlockNoVerifyError::Wait {
@@ -135,20 +144,14 @@ fn run(
             Ok(Err(e)) => Err(BlockNoVerifyError::Input(e)),
             Err(_) => Err(BlockNoVerifyError::InputUnfinished),
         },
-        // Exit 2 blocks, whatever happened to stdin.
-        Some(2) => {
-            let reason = collect(&stderr_rx, until);
-            Ok(Some(if reason.is_empty() {
-                format!(
-                    "{program} ended with exit code 2, which blocks this call, but it printed no reason. Ask the user to run: {}",
-                    install_command()
-                )
-            } else {
-                reason
-            }))
-        }
-        code => Err(BlockNoVerifyError::Failed {
-            code,
+        // Exit 2 blocks, whatever happened to stdin. The lookup is added by `check`.
+        Some(2) => Ok(Some(Blocked {
+            program,
+            stderr: collect(&stderr_rx, until),
+            lookup: None,
+        })),
+        _ => Err(BlockNoVerifyError::Failed {
+            status,
             stderr: collect(&stderr_rx, until),
         }),
     }
@@ -199,31 +202,21 @@ fn stop(child: &mut Child) -> Option<io::Error> {
     child.kill().and_then(|()| child.wait()).err()
 }
 
-/// Reads the stderr that arrives before `until`, as trimmed text. It returns early when the reader ends.
-/// A read error is added to the text, so the reason still shows what was read.
-fn collect(rx: &Receiver<io::Result<Vec<u8>>>, until: Instant) -> String {
+/// Reads the stderr that arrives before `until`, as trimmed text. A closed reader is no error.
+/// A timeout or a read error is kept in `error`, next to the text that was read.
+fn collect(rx: &Receiver<io::Result<Vec<u8>>>, until: Instant) -> Stderr {
     let mut bytes = Vec::new();
-    let mut failure = None;
-    while let Ok(chunk) = rx.recv_timeout(until.saturating_duration_since(Instant::now())) {
-        match chunk {
-            Ok(chunk) => bytes.extend(chunk),
-            Err(e) => {
-                failure = Some(e);
-                break;
-            }
+    let error = loop {
+        match rx.recv_timeout(until.saturating_duration_since(Instant::now())) {
+            Ok(Ok(chunk)) => bytes.extend(chunk),
+            Ok(Err(e)) => break Some(StderrError::Read(e)),
+            Err(RecvTimeoutError::Disconnected) => break None,
+            Err(RecvTimeoutError::Timeout) => break Some(StderrError::Unfinished),
         }
-    }
-    let text = String::from_utf8_lossy(&bytes).trim().to_owned();
-    match failure {
-        None => text,
-        Some(e) => {
-            let note = format!("(the rest of stderr could not be read: {e})");
-            if text.is_empty() {
-                note
-            } else {
-                format!("{text} {note}")
-            }
-        }
+    };
+    Stderr {
+        text: String::from_utf8_lossy(&bytes).trim().to_owned(),
+        error,
     }
 }
 
@@ -241,11 +234,17 @@ mod tests {
     #[test]
     fn a_hung_program_is_stopped_at_the_limit() {
         let start = Instant::now();
-        let result = run(sh("sleep 30"), b"", Duration::from_millis(200));
+        let result = run(
+            sh("echo busy >&2; exec sleep 30"),
+            b"",
+            Duration::from_millis(200),
+        );
         assert!(
-            matches!(result, Err(BlockNoVerifyError::TimedOut { stop: None })),
+            matches!(result, Err(BlockNoVerifyError::TimedOut { stop: None, .. })),
             "{result:?}"
         );
+        let error = result.unwrap_err().to_string();
+        assert!(error.contains("busy"), "{error}");
         assert!(start.elapsed() < Duration::from_secs(10));
     }
 
@@ -256,7 +255,7 @@ mod tests {
         tx.send(Err(io::Error::other("boom"))).unwrap();
         let until = Instant::now() + Duration::from_secs(1);
         assert_eq!(
-            collect(&rx, until),
+            collect(&rx, until).to_string(),
             "nope (the rest of stderr could not be read: boom)"
         );
     }
@@ -264,6 +263,10 @@ mod tests {
     #[test]
     fn a_failed_stop_is_named_after_the_error() {
         let error = BlockNoVerifyError::TimedOut {
+            stderr: Stderr {
+                text: String::new(),
+                error: None,
+            },
             stop: Some(io::Error::other("boom")),
         };
         assert!(error
@@ -279,7 +282,11 @@ mod tests {
             b"",
             Duration::from_secs(20),
         );
-        assert_eq!(result.unwrap(), Some("nope".to_owned()));
+        let blocked = result.unwrap().expect("blocked");
+        assert_eq!(
+            blocked.stderr.to_string(),
+            "nope (the rest of stderr could not be read: it did not end in time)"
+        );
         assert!(start.elapsed() < Duration::from_secs(10));
     }
 
