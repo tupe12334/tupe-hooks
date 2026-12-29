@@ -1,7 +1,12 @@
 //! The failures of the binary that have their own type.
 
+use std::error::Error as StdError;
 use std::fmt;
 use std::io;
+use std::path::PathBuf;
+use std::process::ExitStatus;
+
+use crate::block_no_verify::{install_command, LIMIT};
 
 /// Why the binary stopped before a hook ran.
 #[derive(Debug)]
@@ -17,6 +22,230 @@ impl fmt::Display for Error {
                 f,
                 "cannot read the hook event on stdin, so no hook ran: {e}"
             ),
+        }
+    }
+}
+
+/// The installed package could not be looked up, so `pnpm` runs the check.
+#[derive(Debug)]
+pub struct Lookup {
+    pub path: PathBuf,
+    pub source: io::Error,
+}
+
+impl fmt::Display for Lookup {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "cannot read {}: {}", self.path.display(), self.source)
+    }
+}
+
+impl StdError for Lookup {
+    fn source(&self) -> Option<&(dyn StdError + 'static)> {
+        Some(&self.source)
+    }
+}
+
+/// Why the rest of the stderr of the package could not be read.
+#[derive(Debug)]
+pub enum StderrError {
+    /// The read failed.
+    Read(io::Error),
+    /// The reader did not end in time.
+    Unfinished,
+}
+
+impl fmt::Display for StderrError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Read(e) => write!(f, "{e}"),
+            Self::Unfinished => f.write_str("it did not end in time"),
+        }
+    }
+}
+
+impl StdError for StderrError {
+    fn source(&self) -> Option<&(dyn StdError + 'static)> {
+        match self {
+            Self::Read(e) => Some(e),
+            Self::Unfinished => None,
+        }
+    }
+}
+
+/// What the package printed to stderr. `error` is set when the rest could not be read.
+#[derive(Debug)]
+pub struct Stderr {
+    pub text: String,
+    pub error: Option<StderrError>,
+}
+
+impl Stderr {
+    pub fn is_empty(&self) -> bool {
+        self.text.is_empty() && self.error.is_none()
+    }
+}
+
+impl fmt::Display for Stderr {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.text)?;
+        if let Some(error) = &self.error {
+            let space = if self.text.is_empty() { "" } else { " " };
+            write!(f, "{space}(the rest of stderr could not be read: {error})")?;
+        }
+        Ok(())
+    }
+}
+
+/// The package exited 2, so it blocks the call. `lookup` is set when `pnpm` ran in its place.
+#[derive(Debug)]
+pub struct Blocked {
+    pub program: String,
+    pub stderr: Stderr,
+    pub lookup: Option<Lookup>,
+}
+
+impl fmt::Display for Blocked {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.stderr.is_empty() {
+            write!(
+                f,
+                "{} ended with exit code 2, which blocks this call, but it printed no reason. Ask the user to run: {}",
+                self.program,
+                install_command()
+            )?;
+        } else {
+            write!(f, "{}", self.stderr)?;
+        }
+        if let Some(lookup) = &self.lookup {
+            write!(f, " (pnpm ran because of this: {lookup})")?;
+        }
+        Ok(())
+    }
+}
+
+/// Why the `block-no-verify` package gave no verdict. The hook shows the error, and the call passes.
+#[derive(Debug)]
+pub enum BlockNoVerifyError {
+    /// The program could not be started.
+    Start { program: String, source: io::Error },
+    /// The threads for the event and stderr could not be started. `stop` is the result of stopping the program.
+    Thread {
+        source: io::Error,
+        stop: Option<io::Error>,
+    },
+    /// The exit status could not be read. `stop` is the result of stopping the program.
+    Wait {
+        source: io::Error,
+        stop: Option<io::Error>,
+    },
+    /// The event could not be written to the program.
+    Input(io::Error),
+    /// The program exited 0 before it read the whole event.
+    InputUnfinished,
+    /// An exit status other than 0 or 2.
+    Failed { status: ExitStatus, stderr: Stderr },
+    /// The program did not finish within the limit. `stop` is the result of stopping the program.
+    TimedOut {
+        stderr: Stderr,
+        stop: Option<io::Error>,
+    },
+    /// The installed package could not be looked up. `cause` is set when running `pnpm` failed.
+    Fallback {
+        lookup: Lookup,
+        cause: Option<Box<BlockNoVerifyError>>,
+    },
+}
+
+impl fmt::Display for BlockNoVerifyError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if let Self::Fallback { lookup, cause } = self {
+            return match cause {
+                None => write!(
+                    f,
+                    "{lookup}. pnpm ran the check in its place and did not block the call. To fix it, make that path readable or run: {}",
+                    install_command()
+                ),
+                Some(cause) => write!(
+                    f,
+                    "{cause}; pnpm ran because of this: {lookup}. To use the installed package, make that path readable"
+                ),
+            };
+        }
+        let advice = match self {
+            Self::Thread { .. }
+            | Self::Wait { .. }
+            | Self::TimedOut { .. }
+            | Self::Input(_)
+            | Self::InputUnfinished => "Try the call again. If this repeats, open an issue at https://github.com/tupe12334/tupe-hooks/issues".to_string(),
+            _ => format!("To fix it, put node on PATH and run: {}", install_command()),
+        };
+        write!(
+            f,
+            "check skipped, so this hook did not block the call. {advice}. Cause: "
+        )?;
+        let stop = match self {
+            Self::Thread { stop, .. } | Self::Wait { stop, .. } | Self::TimedOut { stop, .. } => {
+                stop.as_ref()
+            }
+            _ => None,
+        };
+        match self {
+            Self::Start { program, source } => write!(f, "cannot start {program}: {source}")?,
+            Self::Thread { source, .. } => {
+                write!(f, "cannot start a thread for the package: {source}")?;
+            }
+            Self::Wait { source, .. } => write!(f, "cannot read the exit status: {source}")?,
+            Self::Input(e) => write!(f, "the package did not read the whole event: {e}")?,
+            Self::InputUnfinished => write!(
+                f,
+                "the package ended with exit code 0 before it read the whole event"
+            )?,
+            Self::Failed { status, stderr } => {
+                write!(f, "the package ended with {status}")?;
+                append_stderr(f, stderr)?;
+            }
+            Self::TimedOut { stderr, .. } => {
+                write!(f, "no result within {} s", LIMIT.as_secs())?;
+                append_stderr(f, stderr)?;
+            }
+            // Written above.
+            Self::Fallback { .. } => {}
+        }
+        if let Some(e) = stop {
+            write!(f, "; the package could not be stopped: {e}")?;
+        }
+        Ok(())
+    }
+}
+
+/// Adds `: ` and the stderr text, when there is any.
+fn append_stderr(f: &mut fmt::Formatter<'_>, stderr: &Stderr) -> fmt::Result {
+    if stderr.is_empty() {
+        Ok(())
+    } else {
+        write!(f, ": {stderr}")
+    }
+}
+
+impl StdError for BlockNoVerifyError {
+    fn source(&self) -> Option<&(dyn StdError + 'static)> {
+        match self {
+            Self::Start { source, .. }
+            | Self::Thread { source, .. }
+            | Self::Wait { source, .. }
+            | Self::Input(source) => Some(source),
+            Self::Failed { stderr, .. } | Self::TimedOut { stderr, .. } => stderr
+                .error
+                .as_ref()
+                .map(|e| e as &(dyn StdError + 'static)),
+            Self::Fallback {
+                cause: Some(cause), ..
+            } => Some(cause.as_ref()),
+            Self::Fallback {
+                lookup,
+                cause: None,
+            } => Some(lookup),
+            Self::InputUnfinished => None,
         }
     }
 }
