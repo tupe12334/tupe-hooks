@@ -194,11 +194,9 @@ fn start_io(child: &mut Child, event: &[u8]) -> io::Result<IoChannels> {
     Ok((written_rx, stderr_rx))
 }
 
-/// Kills the child and waits for it. Returns the first error, if any.
+/// Kills the child and then waits for it. It does not wait after a failed kill: that could block with no limit.
 fn stop(child: &mut Child) -> Option<io::Error> {
-    let kill = child.kill().err();
-    let wait = child.wait().err();
-    kill.or(wait)
+    child.kill().and_then(|()| child.wait()).err()
 }
 
 /// Reads the stderr that arrives before `until`, as trimmed text. It returns early when the reader ends.
