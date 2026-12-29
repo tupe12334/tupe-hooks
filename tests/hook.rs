@@ -310,7 +310,12 @@ fn blocks_with_a_fixed_reason_when_stderr_is_empty() {
         .output()
         .unwrap();
     assert!(output.status.success());
-    assert!(deny_reason(&output.stdout).contains("without a reason"));
+    let reason = deny_reason(&output.stdout);
+    assert!(
+        reason.contains("ended with exit code 2, which blocks this call, but it printed no reason"),
+        "{reason}"
+    );
+    assert!(reason.contains("block-no-verify@1.4.10"), "{reason}");
 }
 
 #[test]
@@ -322,7 +327,8 @@ fn blocks_when_the_package_does_not_read_the_event() {
         .output()
         .unwrap();
     assert!(output.status.success());
-    assert!(deny_reason(&output.stdout).contains("without a reason"));
+    assert!(deny_reason(&output.stdout)
+        .contains("ended with exit code 2, which blocks this call, but it printed no reason"));
 }
 
 #[test]
@@ -442,27 +448,41 @@ fn reports_a_package_that_cannot_start() {
         "stderr: {stderr}"
     );
     assert!(
-        stderr.contains("Cause: cannot start pnpm:"),
+        stderr.contains(
+            "npm install --prefix ~/.local/share/block-no-verify block-no-verify@1.4.10. Cause: cannot start pnpm: "
+        ),
         "stderr: {stderr}"
     );
 }
 
 #[test]
-fn a_missing_pnpm_names_pnpm_and_the_install_command() {
+fn says_when_the_installed_folder_cannot_be_read_and_still_runs_pnpm() {
     let home = TempDir::new().unwrap();
     let state = TempDir::new().unwrap();
-    let empty = TempDir::new().unwrap();
+    let bin = home
+        .path()
+        .join(".local/share/block-no-verify/node_modules/.bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let file = bin.join("block-no-verify");
+    std::fs::write(&file, "").unwrap();
+    std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o000)).unwrap();
+    if std::fs::metadata(&file).is_ok() {
+        // Root can read the folder, so the lookup works. Nothing to test here.
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        return;
+    }
+    let fake_bin = bin_with_pnpm();
     let output = hook(home.path(), state.path(), PASS)
-        .env("PATH", empty.path())
+        .env("PATH", path_with(fake_bin.path()))
         .write_stdin(event("Bash", "s1"))
         .output()
         .unwrap();
-    assert_eq!(output.status.code(), Some(1));
+    // Restore the mode before the temporary folder is removed.
+    std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(output.status.success());
     let stderr = String::from_utf8(output.stderr).unwrap();
     assert!(
-        stderr.contains(
-            "npm install --prefix ~/.local/share/block-no-verify block-no-verify@1.4.10. Cause: cannot start pnpm: "
-        ),
+        stderr.contains("so pnpm runs the check"),
         "stderr: {stderr}"
     );
 }

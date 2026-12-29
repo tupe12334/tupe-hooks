@@ -7,7 +7,7 @@ use std::fs;
 use std::io::{self, Read, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{self, Receiver};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -25,7 +25,11 @@ const INSTALLED: &str = ".local/share/block-no-verify/node_modules/.bin/block-no
 pub(crate) const LIMIT: Duration = Duration::from_secs(570);
 /// The wait for stderr after exit 2, and for stdin after exit 0.
 const SHORT_WAIT: Duration = Duration::from_secs(1);
-const EMPTY_REASON: &str = "block-no-verify blocked this call without a reason";
+
+/// The command that installs the package. The error texts name it.
+pub(crate) fn install_command() -> String {
+    format!("npm install --prefix ~/.local/share/block-no-verify block-no-verify@{VERSION}")
+}
 
 /// Returns a block when the package exits 2. Starts nothing for other events.
 pub fn check(event: &HookEvent, raw: &[u8]) -> Result<Option<HookResponse>, BlockNoVerifyError> {
@@ -62,8 +66,21 @@ fn program(home: Option<&OsStr>) -> Command {
     }
 }
 
+/// Whether `path` is an executable file. A failed lookup counts as no, not as an error:
+/// an error would skip the check, so `pnpm` runs it instead.
 fn is_executable(path: &Path) -> bool {
-    fs::metadata(path).is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
+    match fs::metadata(path) {
+        Ok(meta) => meta.is_file() && meta.permissions().mode() & 0o111 != 0,
+        Err(e) => {
+            if e.kind() != io::ErrorKind::NotFound {
+                eprintln!(
+                    "tupe-hooks: block-no-verify: cannot read {}, so pnpm runs the check: {e}",
+                    path.display()
+                );
+            }
+            false
+        }
+    }
 }
 
 /// Runs `command` with `event` on stdin. `Ok(None)` passes, `Ok(Some(reason))` blocks.
@@ -80,45 +97,34 @@ fn run(
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|source| BlockNoVerifyError::Start { program, source })?;
+        .map_err(|source| BlockNoVerifyError::Start {
+            program: program.clone(),
+            source,
+        })?;
 
-    // Threads do the stdin and stderr I/O, so a big event or stderr cannot block this function.
-    let (written_tx, written_rx) = mpsc::channel();
-    if let Some(mut stdin) = child.stdin.take() {
-        let bytes = event.to_vec();
-        thread::spawn(move || {
-            let result = stdin.write_all(&bytes);
-            drop(stdin);
-            let _ = written_tx.send(result);
-        });
-    }
-    let (stderr_tx, stderr_rx) = mpsc::channel::<Vec<u8>>();
-    if let Some(mut stderr) = child.stderr.take() {
-        thread::spawn(move || {
-            let mut chunk = [0u8; 8192];
-            loop {
-                match stderr.read(&mut chunk) {
-                    Ok(0) => break,
-                    Ok(n) => {
-                        if stderr_tx.send(chunk[..n].to_vec()).is_err() {
-                            break;
-                        }
-                    }
-                    Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
-                    Err(_) => break,
-                }
-            }
-        });
-    }
+    let (written_rx, stderr_rx) = match start_io(&mut child, event) {
+        Ok(channels) => channels,
+        Err(source) => {
+            return Err(BlockNoVerifyError::Thread {
+                source,
+                stop: stop(&mut child),
+            })
+        }
+    };
 
     let status = match child.wait_timeout(limit) {
         Ok(Some(status)) => status,
         Ok(None) => {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err(BlockNoVerifyError::TimedOut);
+            return Err(BlockNoVerifyError::TimedOut {
+                stop: stop(&mut child),
+            })
         }
-        Err(e) => return Err(BlockNoVerifyError::Wait(e)),
+        Err(source) => {
+            return Err(BlockNoVerifyError::Wait {
+                source,
+                stop: stop(&mut child),
+            })
+        }
     };
 
     // The stdin and stderr waits end at the deadline too, even if a grandchild holds the pipes.
@@ -131,31 +137,96 @@ fn run(
         },
         // Exit 2 blocks, whatever happened to stdin.
         Some(2) => {
-            let reason = text(&collect(&stderr_rx, until));
+            let reason = collect(&stderr_rx, until);
             Ok(Some(if reason.is_empty() {
-                EMPTY_REASON.to_owned()
+                format!(
+                    "{program} ended with exit code 2, which blocks this call, but it printed no reason. Ask the user to run: {}",
+                    install_command()
+                )
             } else {
                 reason
             }))
         }
         code => Err(BlockNoVerifyError::Failed {
             code,
-            stderr: text(&collect(&stderr_rx, until)),
+            stderr: collect(&stderr_rx, until),
         }),
     }
 }
 
-/// Reads the stderr that arrives before `until`. It returns early when the reader ends.
-fn collect(rx: &Receiver<Vec<u8>>, until: Instant) -> Vec<u8> {
-    let mut bytes = Vec::new();
-    while let Ok(chunk) = rx.recv_timeout(until.saturating_duration_since(Instant::now())) {
-        bytes.extend(chunk);
+/// The result of the stdin write, and the stderr chunks or the read error.
+type IoChannels = (Receiver<io::Result<()>>, Receiver<io::Result<Vec<u8>>>);
+
+/// Starts the threads that write stdin and read stderr. The builder returns an error when the OS
+/// cannot start a thread; `thread::spawn` would panic instead.
+fn start_io(child: &mut Child, event: &[u8]) -> io::Result<IoChannels> {
+    // The threads let a big event or stderr avoid blocking this function.
+    let (written_tx, written_rx) = mpsc::channel();
+    if let Some(mut stdin) = child.stdin.take() {
+        let bytes = event.to_vec();
+        thread::Builder::new().spawn(move || {
+            let result = stdin.write_all(&bytes);
+            drop(stdin);
+            let _ = written_tx.send(result);
+        })?;
     }
-    bytes
+    let (stderr_tx, stderr_rx) = mpsc::channel();
+    if let Some(mut stderr) = child.stderr.take() {
+        thread::Builder::new().spawn(move || {
+            let mut chunk = [0u8; 8192];
+            loop {
+                match stderr.read(&mut chunk) {
+                    Ok(0) => break,
+                    Ok(n) => {
+                        if stderr_tx.send(Ok(chunk[..n].to_vec())).is_err() {
+                            break;
+                        }
+                    }
+                    Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+                    Err(e) => {
+                        let _ = stderr_tx.send(Err(e));
+                        break;
+                    }
+                }
+            }
+        })?;
+    }
+    Ok((written_rx, stderr_rx))
 }
 
-fn text(bytes: &[u8]) -> String {
-    String::from_utf8_lossy(bytes).trim().to_owned()
+/// Kills the child and waits for it. Returns the first error, if any.
+fn stop(child: &mut Child) -> Option<io::Error> {
+    let kill = child.kill().err();
+    let wait = child.wait().err();
+    kill.or(wait)
+}
+
+/// Reads the stderr that arrives before `until`, as trimmed text. It returns early when the reader ends.
+/// A read error is added to the text, so the reason still shows what was read.
+fn collect(rx: &Receiver<io::Result<Vec<u8>>>, until: Instant) -> String {
+    let mut bytes = Vec::new();
+    let mut failure = None;
+    while let Ok(chunk) = rx.recv_timeout(until.saturating_duration_since(Instant::now())) {
+        match chunk {
+            Ok(chunk) => bytes.extend(chunk),
+            Err(e) => {
+                failure = Some(e);
+                break;
+            }
+        }
+    }
+    let text = String::from_utf8_lossy(&bytes).trim().to_owned();
+    match failure {
+        None => text,
+        Some(e) => {
+            let note = format!("(the rest of stderr could not be read: {e})");
+            if text.is_empty() {
+                note
+            } else {
+                format!("{text} {note}")
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -174,10 +245,32 @@ mod tests {
         let start = Instant::now();
         let result = run(sh("sleep 30"), b"", Duration::from_millis(200));
         assert!(
-            matches!(result, Err(BlockNoVerifyError::TimedOut)),
+            matches!(result, Err(BlockNoVerifyError::TimedOut { stop: None })),
             "{result:?}"
         );
         assert!(start.elapsed() < Duration::from_secs(10));
+    }
+
+    #[test]
+    fn a_stderr_read_error_is_added_after_the_text() {
+        let (tx, rx) = mpsc::channel();
+        tx.send(Ok(b"nope".to_vec())).unwrap();
+        tx.send(Err(io::Error::other("boom"))).unwrap();
+        let until = Instant::now() + Duration::from_secs(1);
+        assert_eq!(
+            collect(&rx, until),
+            "nope (the rest of stderr could not be read: boom)"
+        );
+    }
+
+    #[test]
+    fn a_failed_stop_is_named_after_the_error() {
+        let error = BlockNoVerifyError::TimedOut {
+            stop: Some(io::Error::other("boom")),
+        };
+        assert!(error
+            .to_string()
+            .ends_with("; the package could not be stopped: boom"));
     }
 
     #[test]
