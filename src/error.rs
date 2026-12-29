@@ -29,6 +29,73 @@ impl fmt::Display for Error {
     }
 }
 
+/// A part of the protected paths file that cannot be used.
+#[derive(Debug)]
+pub enum PathsFault {
+    /// The file is there, but it cannot be read.
+    Read { path: PathBuf, source: io::Error },
+    /// One line is not UTF-8 or not a regular expression.
+    Line {
+        path: PathBuf,
+        number: usize,
+        source: Box<dyn StdError>,
+    },
+}
+
+impl fmt::Display for PathsFault {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Read { path, source } => write!(
+                f,
+                "cannot read {}, so no path in it is protected. Make it readable. Cause: {source}",
+                path.display()
+            ),
+            Self::Line {
+                path,
+                number,
+                source,
+            } => write!(
+                f,
+                "{}:{number} is not a valid pattern, so what it names is not protected. Fix the line. Cause: {source}",
+                path.display()
+            ),
+        }
+    }
+}
+
+impl StdError for PathsFault {
+    fn source(&self) -> Option<&(dyn StdError + 'static)> {
+        match self {
+            Self::Read { source, .. } => Some(source),
+            Self::Line { source, .. } => Some(source.as_ref()),
+        }
+    }
+}
+
+/// The faults of the protected paths file, in the order of its lines. The other lines still work.
+#[derive(Debug)]
+pub struct ProtectedPathsError(pub Vec<PathsFault>);
+
+impl fmt::Display for ProtectedPathsError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for (index, fault) in self.0.iter().enumerate() {
+            if index > 0 {
+                f.write_str("\n")?;
+            }
+            write!(f, "{fault}")?;
+        }
+        Ok(())
+    }
+}
+
+impl StdError for ProtectedPathsError {
+    fn source(&self) -> Option<&(dyn StdError + 'static)> {
+        self.0
+            .first()
+            .map(|fault| fault as &(dyn StdError + 'static))
+    }
+}
+
 /// The installed package could not be looked up, so `pnpm` runs the check.
 #[derive(Debug)]
 pub struct Lookup {

@@ -622,3 +622,123 @@ fn falls_back_to_pnpm_when_home_is_not_set() {
         "--silent dlx block-no-verify@1.4.10\n"
     );
 }
+
+/// A PreToolUse event for the Bash tool with this command.
+fn bash(command: &str) -> String {
+    serde_json::json!({
+        "hook_event_name": "PreToolUse",
+        "tool_name": "Bash",
+        "tool_input": { "command": command },
+        "session_id": "s1",
+    })
+    .to_string()
+}
+
+/// Writes the protected paths file under the HOME.
+fn write_paths(home: &Path, text: &str) {
+    let dir = home.join(".claude/hooks");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("protected-paths.txt"), text).unwrap();
+}
+
+/// Runs the binary with this HOME and the fake package that passes.
+fn run_in(home: &Path, input: &str) -> std::process::Output {
+    let state = TempDir::new().unwrap();
+    hook(home, state.path(), PASS)
+        .write_stdin(input.to_string())
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn protected_data_blocks_a_protected_path() {
+    let home = home_with_package();
+    write_paths(home.path(), "data-example\n");
+    let output = run_in(home.path(), &bash("rm data-example/file"));
+    assert!(output.status.success());
+    let reason = deny_reason(&output.stdout);
+    assert!(reason.starts_with("protected-data:"), "{reason}");
+    assert!(reason.contains("deletes a protected path"), "{reason}");
+    assert!(reason.contains("explicit yes"), "{reason}");
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
+fn protected_data_without_a_file_blocks_only_docker() {
+    let home = home_with_package();
+    let passed = run_in(home.path(), &bash("rm data-example/file"));
+    assert!(passed.status.success());
+    assert_eq!(String::from_utf8(passed.stdout).unwrap().trim(), "{}");
+    assert!(passed.stderr.is_empty());
+
+    let blocked = run_in(home.path(), &bash("docker volume prune"));
+    assert!(blocked.status.success());
+    let reason = deny_reason(&blocked.stdout);
+    assert!(reason.starts_with("protected-data:"), "{reason}");
+    assert!(reason.contains("deletes Docker volumes"), "{reason}");
+    assert!(blocked.stderr.is_empty());
+}
+
+#[test]
+fn protected_data_does_not_block_a_description() {
+    let home = home_with_package();
+    write_paths(home.path(), "data-example\n");
+    let input = r#"{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"rm other","description":"keep data-example"},"session_id":"s1"}"#;
+    let output = run_in(home.path(), input);
+    assert!(output.status.success());
+    assert_eq!(String::from_utf8(output.stdout).unwrap().trim(), "{}");
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
+fn protected_data_reports_an_unreadable_file_and_other_hooks_still_run() {
+    let home = home_with_package();
+    // A folder at the path of the file cannot be read, for every user.
+    std::fs::create_dir_all(home.path().join(".claude/hooks/protected-paths.txt")).unwrap();
+    let expected = "tupe-hooks: protected-data: cannot read";
+
+    let passed = run_in(home.path(), &bash("ls"));
+    assert_eq!(passed.status.code(), Some(1));
+    assert!(passed.stdout.is_empty());
+    let stderr = String::from_utf8(passed.stderr).unwrap();
+    assert!(stderr.contains(expected), "stderr: {stderr}");
+
+    let blocked = run_in(home.path(), &bash("docker volume prune"));
+    assert!(blocked.status.success());
+    let reason = deny_reason(&blocked.stdout);
+    assert!(reason.starts_with("protected-data:"), "{reason}");
+    let stderr = String::from_utf8(blocked.stderr).unwrap();
+    assert!(stderr.contains(expected), "stderr: {stderr}");
+
+    // The package blocks `ls` with its own reason, so the other hook still works.
+    let state = TempDir::new().unwrap();
+    let other = hook(
+        home.path(),
+        state.path(),
+        "cat >/dev/null; echo nope >&2; exit 2",
+    )
+    .write_stdin(bash("ls"))
+    .output()
+    .unwrap();
+    assert!(other.status.success());
+    assert_eq!(deny_reason(&other.stdout), "nope");
+}
+
+#[test]
+fn protected_data_reports_a_bad_line_and_keeps_the_good_ones() {
+    let home = home_with_package();
+    write_paths(home.path(), "data-(\ndata-example\n");
+
+    let passed = run_in(home.path(), &bash("ls"));
+    assert_eq!(passed.status.code(), Some(1));
+    assert!(passed.stdout.is_empty());
+    let stderr = String::from_utf8(passed.stderr).unwrap();
+    assert!(stderr.contains("protected-paths.txt:1"), "stderr: {stderr}");
+
+    let blocked = run_in(home.path(), &bash("rm data-example/file"));
+    assert!(blocked.status.success());
+    let reason = deny_reason(&blocked.stdout);
+    assert!(reason.contains("deletes a protected path"), "{reason}");
+    let stderr = String::from_utf8(blocked.stderr).unwrap();
+    assert!(stderr.contains("protected-paths.txt:1"), "stderr: {stderr}");
+}
