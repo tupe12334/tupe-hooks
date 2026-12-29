@@ -299,6 +299,7 @@ fn blocks_with_the_reason_from_the_package() {
         .unwrap();
     assert!(output.status.success());
     assert_eq!(deny_reason(&output.stdout), "no rm here");
+    assert!(output.stderr.is_empty(), "{output:?}");
 }
 
 #[test]
@@ -498,6 +499,12 @@ fn says_when_the_installed_folder_cannot_be_read_and_still_runs_pnpm() {
     assert!(
         reason.contains("nope") && reason.contains("pnpm ran because of this: cannot read"),
         "{reason}"
+    );
+    let block_stderr = String::from_utf8(blocked.stderr).unwrap();
+    assert!(
+        block_stderr.starts_with("tupe-hooks: block-no-verify: cannot read ")
+            && block_stderr.contains("blocked the call"),
+        "stderr: {block_stderr}"
     );
 
     assert_eq!(failed.status.code(), Some(1));
