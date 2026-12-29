@@ -51,7 +51,7 @@ Add it to `~/.claude/settings.json`:
 2. Add the crate to `Cargo.toml`, or a `mod` line for the module to `src/main.rs`. Then add one line to `HOOKS` in `src/main.rs`.
 3. Add its tools to the matcher, or its event, and one row to the table above.
 
-The hooks run in order, and the first block wins. A hook that does not handle an event returns nothing. If a hook fails, the call passes.
+The hooks run in order, and the first block wins. A hook that does not handle an event returns nothing. If a hook fails, the call passes. An event without a field that a hook needs is a failure too: `tupe-hooks` names the field on stderr and exits 1.
 
 ## License
 

@@ -11,11 +11,25 @@ use crate::block_no_verify::{install_command, LIMIT};
 /// Where a user reports a problem with the hook.
 const ISSUES: &str = "https://github.com/tupe12334/tupe-hooks/issues";
 
-/// Why the binary stopped before a hook ran.
+/// Why no hook ran, or why one hook could not check the event.
 #[derive(Debug)]
 pub enum Error {
     /// The hook event could not be read from stdin.
     Input(io::Error),
+    /// The event is valid JSON without a field that `hook` needs. `None` is every hook.
+    MissingField {
+        field: &'static str,
+        hook: Option<&'static str>,
+    },
+}
+
+impl StdError for Error {
+    fn source(&self) -> Option<&(dyn StdError + 'static)> {
+        match self {
+            Self::Input(e) => Some(e),
+            Self::MissingField { .. } => None,
+        }
+    }
 }
 
 impl fmt::Display for Error {
@@ -25,6 +39,13 @@ impl fmt::Display for Error {
                 f,
                 "cannot read the hook event on stdin, so no hook ran: {e}"
             ),
+            Self::MissingField { field, hook } => {
+                write!(f, "the hook event has no `{field}`, so ")?;
+                match hook {
+                    Some(hook) => write!(f, "{hook} did not run"),
+                    None => f.write_str("no hook ran"),
+                }
+            }
         }
     }
 }

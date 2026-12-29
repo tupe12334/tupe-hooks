@@ -4,10 +4,10 @@ use std::path::{Path, PathBuf};
 use assert_cmd::Command;
 use tempfile::TempDir;
 
-/// Builds a PreToolUse event. Inputs here never contain quotes, so `format!` is safe.
+/// Builds a PreToolUse event with a safe command. Inputs here never contain quotes, so `format!` is safe.
 fn event(tool: &str, session: &str) -> String {
     format!(
-        r#"{{"hook_event_name":"PreToolUse","tool_name":"{tool}","tool_input":{{}},"session_id":"{session}"}}"#
+        r#"{{"hook_event_name":"PreToolUse","tool_name":"{tool}","tool_input":{{"command":"ls"}},"session_id":"{session}"}}"#
     )
 }
 
@@ -120,13 +120,17 @@ fn a_broken_hook_does_not_block() {
 #[test]
 fn a_stop_that_asks_the_user_is_blocked_once() {
     let state = TempDir::new().unwrap();
-    let input =
-        r#"{"hook_event_name":"Stop","session_id":"s1","last_assistant_message":"May I push?"}"#;
+    let transcript = state.path().join("transcript.jsonl");
+    std::fs::write(&transcript, "").unwrap();
+    let input = format!(
+        r#"{{"hook_event_name":"Stop","session_id":"s1","transcript_path":"{}","last_assistant_message":"May I push?"}}"#,
+        transcript.display()
+    );
 
-    let first = String::from_utf8(run(state.path(), input).stdout).unwrap();
+    let first = String::from_utf8(run(state.path(), &input).stdout).unwrap();
     assert!(first.contains(r#""decision":"block""#), "{first}");
 
-    let second = run(state.path(), input);
+    let second = run(state.path(), &input);
     assert_eq!(String::from_utf8(second.stdout).unwrap().trim(), "{}");
 }
 
@@ -255,6 +259,63 @@ fn reports_a_check_that_could_not_run() {
         stderr.contains("tupe-hooks: bash-rm-guard: cannot run the `bash` syntax check"),
         "stderr: {stderr}"
     );
+}
+
+#[test]
+fn reports_an_event_without_a_needed_field() {
+    let no_event = "tupe-hooks: the hook event has no `hook_event_name`, so no hook ran";
+    let no_tool = "tupe-hooks: the hook event has no `tool_name`, so no hook ran";
+    let no_command =
+        "tupe-hooks: bash-rm-guard: the hook event has no `tool_input.command`, so bash-rm-guard did not run";
+    let no_transcript =
+        "tupe-hooks: finished-line: the hook event has no `transcript_path`, so finished-line did not run";
+    for (input, message) in [
+        ("{}", no_event),
+        ("[]", no_event),
+        (r#"{"hook_event_name":"PreToolUse"}"#, no_tool),
+        (
+            r#"{"hook_event_name":"PreToolUse","tool_name":"Bash"}"#,
+            no_command,
+        ),
+        (
+            r#"{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":5}}"#,
+            no_command,
+        ),
+        (
+            r#"{"hook_event_name":"Stop","session_id":"s1","last_assistant_message":"done"}"#,
+            no_transcript,
+        ),
+    ] {
+        let output = run(TempDir::new().unwrap().path(), input);
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert_eq!(output.status.code(), Some(1), "{input}: {stderr}");
+        assert!(output.stdout.is_empty(), "{input}");
+        assert_eq!(stderr.trim_end(), message, "{input}");
+    }
+}
+
+#[test]
+fn passes_an_event_that_no_hook_checks() {
+    for input in [
+        r#"{"hook_event_name":"Notification","session_id":"s1"}"#,
+        r#"{"hook_event_name":"SomeNewEvent","session_id":"s1"}"#,
+        r#"{"hook_event_name":"PostToolUse","tool_name":"Bash","session_id":"s1"}"#,
+    ] {
+        let output = run(TempDir::new().unwrap().path(), input);
+        assert!(output.status.success(), "{input}");
+        assert_eq!(String::from_utf8(output.stdout).unwrap().trim(), "{}");
+    }
+}
+
+#[test]
+fn finished_line_off_needs_no_transcript() {
+    let state = TempDir::new().unwrap();
+    let home = home_with_package();
+    hook(home.path(), state.path(), PASS)
+        .env("FINISHED_LINE_OFF", "1")
+        .write_stdin(r#"{"hook_event_name":"Stop","session_id":"s1"}"#)
+        .assert()
+        .success();
 }
 
 #[test]
