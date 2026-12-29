@@ -182,7 +182,7 @@ impl BlockFault<'_> {
             ),
             Self::NoReason { .. } => self.to_string(),
             Self::CutStderr(_) => format!(
-                "{self}. The call is blocked, but its reason can be incomplete. If this repeats, open an issue at {ISSUES}"
+                "{self}. The call is blocked, but its reason can be missing or incomplete. Try the call again. If this repeats, open an issue at {ISSUES}"
             ),
         }
     }

@@ -560,7 +560,8 @@ fn reports_a_cut_reason_behind_a_block() {
     assert_eq!(stderr.lines().count(), 1, "stderr: {stderr}");
     assert!(
         stderr.starts_with("tupe-hooks: block-no-verify: the rest of stderr could not be read: ")
-            && stderr.contains("The call is blocked"),
+            && stderr.contains("The call is blocked")
+            && stderr.contains("Try the call again"),
         "stderr: {stderr}"
     );
 }
