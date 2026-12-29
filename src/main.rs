@@ -2,6 +2,7 @@
 
 mod block_no_verify;
 mod error;
+mod protected_data;
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -24,6 +25,9 @@ const HOOKS: &[(&str, Hook)] = &[
     // First, so no other block hides this safety deny.
     ("bash-rm-guard", |event, cwd, _| {
         bash_rm_guard::decide(event, cwd).map_err(Into::into)
+    }),
+    (protected_data::NAME, |event, _, _| {
+        protected_data::check(event).map_err(Into::into)
     }),
     (block_no_verify::NAME, |event, _, raw| {
         block_no_verify::check(event, raw).map_err(Into::into)

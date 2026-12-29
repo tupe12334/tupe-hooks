@@ -523,6 +523,7 @@ dependencies = [
  "bash-rm-guard",
  "finished-line",
  "polyhook",
+ "regex",
  "rein-first",
  "serde_json",
  "tempfile",

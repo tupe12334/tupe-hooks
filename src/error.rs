@@ -29,6 +29,105 @@ impl fmt::Display for Error {
     }
 }
 
+/// A part of the protected paths file that cannot be used, or a HOME that is not set.
+#[derive(Debug)]
+pub enum PathsFault {
+    /// The file is there, but it cannot be read.
+    Read { path: PathBuf, source: io::Error },
+    /// One line is not UTF-8.
+    Encoding {
+        path: PathBuf,
+        number: usize,
+        source: std::str::Utf8Error,
+    },
+    /// One line is not a usable regular expression.
+    Pattern {
+        path: PathBuf,
+        number: usize,
+        source: regex::Error,
+    },
+    /// HOME is not set or is empty, so the paths file cannot be found.
+    NoHome,
+}
+
+impl fmt::Display for PathsFault {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Read { path, source } => write!(
+                f,
+                "cannot read {}, so no path in it is protected. Make it readable. Cause: {source}",
+                path.display()
+            ),
+            Self::Encoding {
+                path,
+                number,
+                source,
+            } => write!(
+                f,
+                "{}:{number} is not UTF-8, so what it names is not protected. Fix the line. Cause: {source}",
+                path.display()
+            ),
+            Self::Pattern {
+                path,
+                number,
+                source,
+            } => {
+                // The text of `regex::Error` holds the pattern, and the pattern is private.
+                // So the cause is a fixed text.
+                let cause = match source {
+                    regex::Error::CompiledTooBig(_) => "the regular expression is too big",
+                    _ => "the regular expression has a syntax error",
+                };
+                write!(
+                    f,
+                    "{}:{number} is not a usable pattern, so what it names is not protected. Fix the line. Cause: {cause}",
+                    path.display()
+                )
+            }
+            Self::NoHome => f.write_str(
+                "HOME is not set, so no path in ~/.claude/hooks/protected-paths.txt is protected. Set HOME.",
+            ),
+        }
+    }
+}
+
+impl StdError for PathsFault {
+    fn source(&self) -> Option<&(dyn StdError + 'static)> {
+        match self {
+            Self::Read { source, .. } => Some(source),
+            Self::Encoding { source, .. } => Some(source),
+            // The text of `regex::Error` holds the pattern, and the pattern is private.
+            // So no source is returned, and a caller that prints the source chain does not show it.
+            // The derived `Debug` still holds the pattern: never print it.
+            Self::Pattern { .. } | Self::NoHome => None,
+        }
+    }
+}
+
+/// The faults of the protected paths file, in the order of its lines. The other lines still work.
+#[derive(Debug)]
+pub struct ProtectedPathsError(pub Vec<PathsFault>);
+
+impl fmt::Display for ProtectedPathsError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for (index, fault) in self.0.iter().enumerate() {
+            if index > 0 {
+                f.write_str("\n")?;
+            }
+            write!(f, "{fault}")?;
+        }
+        Ok(())
+    }
+}
+
+impl StdError for ProtectedPathsError {
+    fn source(&self) -> Option<&(dyn StdError + 'static)> {
+        self.0
+            .first()
+            .map(|fault| fault as &(dyn StdError + 'static))
+    }
+}
+
 /// The installed package could not be looked up, so `pnpm` runs the check.
 #[derive(Debug)]
 pub struct Lookup {

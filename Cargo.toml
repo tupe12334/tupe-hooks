@@ -14,6 +14,7 @@ publish = false
 bash-rm-guard = { git = "https://github.com/tupe12334/bash-rm-guard", tag = "tupe-hooks-pin-3" }
 finished-line = { git = "https://github.com/tupe12334/finished-line", rev = "eb27b489d909b8f5a9d6c825f14f6e63e2f6f7c1" }
 polyhook = "0.2.1"
+regex = "1"
 rein-first = { git = "https://github.com/tupe12334/rein-first", rev = "e8fcbd583ce5d481849bc92decb4aeff2493a88c" }
 serde_json = "1"
 wait-timeout = "0.2.1"
