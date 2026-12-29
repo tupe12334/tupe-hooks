@@ -317,6 +317,11 @@ fn blocks_with_a_fixed_reason_when_stderr_is_empty() {
         "{reason}"
     );
     assert!(reason.contains("block-no-verify@1.4.10"), "{reason}");
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(
+        stderr.starts_with("tupe-hooks: block-no-verify: ") && stderr.contains("printed no reason"),
+        "stderr: {stderr}"
+    );
 }
 
 #[test]

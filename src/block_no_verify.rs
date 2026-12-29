@@ -33,7 +33,7 @@ pub(crate) fn install_command() -> String {
 
 /// Returns a block when the package exits 2. Starts nothing for other events.
 /// A lookup error is returned after the result of `pnpm`, so the hook shows it.
-/// A lookup error behind a block is also written to stderr, so a wrapper can read it.
+/// A lookup error or an empty reason behind a block is also written to stderr, so a wrapper can read it.
 pub fn check(event: &HookEvent, raw: &[u8]) -> Result<Option<HookResponse>, BlockNoVerifyError> {
     if event.event != HookEventEvent::ToolBefore || !is_guarded(event.tool.as_deref()) {
         return Ok(None);
@@ -46,6 +46,15 @@ pub fn check(event: &HookEvent, raw: &[u8]) -> Result<Option<HookResponse>, Bloc
                 let _ = writeln!(
                     io::stderr(),
                     "tupe-hooks: block-no-verify: {lookup}. pnpm ran the check in its place and blocked the call. To fix it, make that path readable or run: {}",
+                    install_command()
+                );
+            }
+            if blocked.stderr.is_empty() {
+                // Ignored: `eprintln!` panics on a broken pipe, and that would lose the deny.
+                let _ = writeln!(
+                    io::stderr(),
+                    "tupe-hooks: block-no-verify: {} blocked the call with exit code 2, but it printed no reason. To fix it, run: {}",
+                    blocked.program,
                     install_command()
                 );
             }
