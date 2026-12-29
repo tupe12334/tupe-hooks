@@ -387,11 +387,11 @@ fn reports_a_package_that_exits_with_another_code() {
     let cases = [
         (
             "echo boom >&2; cat >/dev/null; exit 1",
-            "tupe-hooks: block-no-verify: exit code 1: boom",
+            "Cause: the package ended with exit code 1: boom",
         ),
         (
             "cat >/dev/null; exit 127",
-            "tupe-hooks: block-no-verify: exit code 127",
+            "Cause: the package ended with exit code 127",
         ),
     ];
     for (fake, line) in cases {
@@ -419,7 +419,7 @@ fn reports_a_package_stopped_by_a_signal() {
     assert_eq!(output.status.code(), Some(1));
     let stderr = String::from_utf8(output.stderr).unwrap();
     assert!(
-        stderr.contains("tupe-hooks: block-no-verify: stopped without an exit code"),
+        stderr.contains("Cause: the package was stopped by a signal"),
         "stderr: {stderr}"
     );
 }
@@ -438,7 +438,31 @@ fn reports_a_package_that_cannot_start() {
     assert_eq!(output.status.code(), Some(1));
     let stderr = String::from_utf8(output.stderr).unwrap();
     assert!(
-        stderr.contains("tupe-hooks: block-no-verify: cannot start the program"),
+        stderr.contains("tupe-hooks: block-no-verify: check skipped"),
+        "stderr: {stderr}"
+    );
+    assert!(
+        stderr.contains("Cause: cannot start pnpm:"),
+        "stderr: {stderr}"
+    );
+}
+
+#[test]
+fn a_missing_pnpm_names_pnpm_and_the_install_command() {
+    let home = TempDir::new().unwrap();
+    let state = TempDir::new().unwrap();
+    let empty = TempDir::new().unwrap();
+    let output = hook(home.path(), state.path(), PASS)
+        .env("PATH", empty.path())
+        .write_stdin(event("Bash", "s1"))
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(
+        stderr.contains(
+            "npm install --prefix ~/.local/share/block-no-verify block-no-verify@1.4.10. Cause: cannot start pnpm: "
+        ),
         "stderr: {stderr}"
     );
 }
@@ -472,7 +496,7 @@ fn falls_back_to_pnpm_without_the_package() {
     let home = TempDir::new().unwrap();
     assert_eq!(
         run_with_fake_pnpm(Some(home.path())),
-        "dlx block-no-verify@1.4.10\n"
+        "--silent dlx block-no-verify@1.4.10\n"
     );
 }
 
@@ -488,11 +512,14 @@ fn falls_back_to_pnpm_when_the_installed_file_is_not_executable() {
     std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
     assert_eq!(
         run_with_fake_pnpm(Some(home.path())),
-        "dlx block-no-verify@1.4.10\n"
+        "--silent dlx block-no-verify@1.4.10\n"
     );
 }
 
 #[test]
 fn falls_back_to_pnpm_when_home_is_not_set() {
-    assert_eq!(run_with_fake_pnpm(None), "dlx block-no-verify@1.4.10\n");
+    assert_eq!(
+        run_with_fake_pnpm(None),
+        "--silent dlx block-no-verify@1.4.10\n"
+    );
 }

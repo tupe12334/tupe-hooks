@@ -16,6 +16,7 @@ finished-line = { git = "https://github.com/tupe12334/finished-line", rev = "eb2
 polyhook = "0.2.1"
 rein-first = { git = "https://github.com/tupe12334/rein-first", rev = "e8fcbd583ce5d481849bc92decb4aeff2493a88c" }
 serde_json = "1"
+wait-timeout = "0.2.1"
 
 [dev-dependencies]
 assert_cmd = "2.2.2"
