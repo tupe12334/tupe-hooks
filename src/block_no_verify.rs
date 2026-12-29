@@ -307,4 +307,23 @@ mod tests {
         );
         assert!(start.elapsed() < Duration::from_secs(4));
     }
+
+    #[test]
+    fn a_wait_or_thread_error_does_not_tell_the_user_to_install() {
+        let errors = [
+            BlockNoVerifyError::Wait {
+                source: io::Error::other("boom"),
+                stop: None,
+            },
+            BlockNoVerifyError::Thread {
+                source: io::Error::other("boom"),
+                stop: None,
+            },
+        ];
+        for error in errors {
+            let text = error.to_string();
+            assert!(text.contains("Try the call again"), "{text}");
+            assert!(!text.contains("npm install"), "{text}");
+        }
+    }
 }

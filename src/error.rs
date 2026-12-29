@@ -165,13 +165,19 @@ impl fmt::Display for BlockNoVerifyError {
                     "{lookup}. pnpm ran the check in its place and did not block the call. To fix it, make that path readable or run: {}",
                     install_command()
                 ),
-                Some(cause) => write!(f, "{cause}; pnpm ran because of this: {lookup}"),
+                Some(cause) => write!(
+                    f,
+                    "{cause}; pnpm ran because of this: {lookup}. To use the installed package, make that path readable"
+                ),
             };
         }
+        let advice = match self {
+            Self::Thread { .. } | Self::Wait { .. } => "Try the call again. If this repeats, open an issue at https://github.com/tupe12334/tupe-hooks/issues".to_string(),
+            _ => format!("To fix it, put node on PATH and run: {}", install_command()),
+        };
         write!(
             f,
-            "check skipped, so this hook did not block the call. To fix it, put node on PATH and run: {}. Cause: ",
-            install_command()
+            "check skipped, so this hook did not block the call. {advice}. Cause: "
         )?;
         let stop = match self {
             Self::Thread { stop, .. } | Self::Wait { stop, .. } | Self::TimedOut { stop, .. } => {

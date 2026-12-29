@@ -504,7 +504,8 @@ fn says_when_the_installed_folder_cannot_be_read_and_still_runs_pnpm() {
     let stderr = String::from_utf8(failed.stderr).unwrap();
     assert!(
         stderr.contains("check skipped")
-            && stderr.contains("pnpm ran because of this: cannot read"),
+            && stderr.contains("pnpm ran because of this: cannot read")
+            && stderr.contains("make that path readable"),
         "stderr: {stderr}"
     );
 }
