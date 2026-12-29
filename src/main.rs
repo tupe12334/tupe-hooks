@@ -1,5 +1,6 @@
 //! Runs every hook in [`HOOKS`] on one agent event. The first block wins.
 
+mod block_no_verify;
 mod error;
 
 use std::io::Read;
@@ -11,20 +12,26 @@ use polyhook::response::serialize_response;
 use polyhook::types::{HookEvent, HookResponse};
 
 /// Returns a block, or `None` when the hook has nothing to say about the event.
-/// The path is the event `cwd`, when it has one.
-type Hook =
-    fn(&HookEvent, Option<&Path>) -> Result<Option<HookResponse>, Box<dyn std::error::Error>>;
+/// The path is the event `cwd`, when it has one. The bytes are the raw event.
+type Hook = fn(
+    &HookEvent,
+    Option<&Path>,
+    &[u8],
+) -> Result<Option<HookResponse>, Box<dyn std::error::Error>>;
 
 /// To add a hook, add its crate to `Cargo.toml` and one line here.
 const HOOKS: &[(&str, Hook)] = &[
     // First, so no other block hides this safety deny.
-    ("bash-rm-guard", |event, cwd| {
+    ("bash-rm-guard", |event, cwd, _| {
         bash_rm_guard::decide(event, cwd).map_err(Into::into)
     }),
-    ("rein-first", |event, _| {
+    ("block-no-verify", |event, _, raw| {
+        block_no_verify::check(event, raw).map_err(Into::into)
+    }),
+    ("rein-first", |event, _, _| {
         rein_first::check(event).map_err(Into::into)
     }),
-    ("finished-line", |event, _| {
+    ("finished-line", |event, _, _| {
         finished_line::check(event).map_err(Into::into)
     }),
 ];
@@ -44,7 +51,7 @@ fn main() -> ExitCode {
     };
     let mut errors = Vec::new();
     for (name, hook) in HOOKS {
-        match hook(&event, cwd.as_deref()) {
+        match hook(&event, cwd.as_deref(), raw.as_slice()) {
             Ok(Some(block)) => {
                 report(&errors);
                 return match polyhook::respond(&block) {
