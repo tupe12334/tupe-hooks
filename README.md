@@ -48,7 +48,7 @@ Add it to `~/.claude/settings.json`:
 ## Add a hook
 
 1. Write the hook as a library or a module in `src/`. It returns `Result<Option<HookResponse>, E>`, and it can use the event, the event `cwd` and the raw event bytes.
-2. Add the crate to `Cargo.toml` and one line to `HOOKS` in `src/main.rs`.
+2. Add the crate to `Cargo.toml`, or a `mod` line for the module to `src/main.rs`. Then add one line to `HOOKS` in `src/main.rs`.
 3. Add its tools to the matcher, or its event, and one row to the table above.
 
 The hooks run in order, and the first block wins. A hook that does not handle an event returns nothing. If a hook fails, the call passes.

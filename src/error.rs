@@ -172,7 +172,11 @@ impl fmt::Display for BlockNoVerifyError {
             };
         }
         let advice = match self {
-            Self::Thread { .. } | Self::Wait { .. } => "Try the call again. If this repeats, open an issue at https://github.com/tupe12334/tupe-hooks/issues".to_string(),
+            Self::Thread { .. }
+            | Self::Wait { .. }
+            | Self::TimedOut { .. }
+            | Self::Input(_)
+            | Self::InputUnfinished => "Try the call again. If this repeats, open an issue at https://github.com/tupe12334/tupe-hooks/issues".to_string(),
             _ => format!("To fix it, put node on PATH and run: {}", install_command()),
         };
         write!(
