@@ -43,7 +43,7 @@ Add it to `~/.claude/settings.json`:
 }
 ```
 
-`POLYHOOK_CALLER=claude-code` stops another agent's environment variables from changing the reply format. The `block-no-verify` check stops a hung package after 570 seconds, before the 600 second default timeout of Claude Code, and reports an error. Do not set a hook `timeout` below 570 seconds: Claude Code would stop the hook first and hide that error.
+`POLYHOOK_CALLER=claude-code` stops another agent's environment variables from changing the reply format. The `block-no-verify` check stops a hung package after 570 seconds, before the 600 second default timeout of Claude Code, and reports an error. Do not set a hook `timeout` below 600 seconds: Claude Code can stop the hook first and hide that error.
 
 ## Add a hook
 
