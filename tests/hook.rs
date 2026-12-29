@@ -318,10 +318,7 @@ fn blocks_with_a_fixed_reason_when_stderr_is_empty() {
     );
     assert!(reason.contains("block-no-verify@1.4.10"), "{reason}");
     let stderr = String::from_utf8(output.stderr).unwrap();
-    assert!(
-        stderr.starts_with("tupe-hooks: block-no-verify: ") && stderr.contains("printed no reason"),
-        "stderr: {stderr}"
-    );
+    assert_eq!(stderr, format!("tupe-hooks: block-no-verify: {reason}\n"));
 }
 
 #[test]
@@ -488,6 +485,7 @@ fn says_when_the_installed_folder_cannot_be_read_and_still_runs_pnpm() {
     let passed = run_pnpm(PASS);
     let blocked = run_pnpm("echo nope >&2; cat >/dev/null; exit 2");
     let failed = run_pnpm("cat >/dev/null; exit 1");
+    let both = run_pnpm("cat >/dev/null; exit 2");
     // Restore the mode before the temporary folder is removed.
     std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
 
@@ -507,9 +505,26 @@ fn says_when_the_installed_folder_cannot_be_read_and_still_runs_pnpm() {
     );
     let block_stderr = String::from_utf8(blocked.stderr).unwrap();
     assert!(
-        block_stderr.starts_with("tupe-hooks: block-no-verify: cannot read ")
-            && block_stderr.contains("blocked the call"),
+        block_stderr
+            .starts_with("tupe-hooks: block-no-verify: pnpm ran because of this: cannot read ")
+            && block_stderr.contains("The call is blocked"),
         "stderr: {block_stderr}"
+    );
+    assert_eq!(block_stderr.lines().count(), 1, "stderr: {block_stderr}");
+
+    assert!(both.status.success());
+    let both_reason = deny_reason(&both.stdout);
+    assert!(both_reason.contains("printed no reason"), "{both_reason}");
+    let both_stderr = String::from_utf8(both.stderr).unwrap();
+    let lines: Vec<&str> = both_stderr.lines().collect();
+    assert_eq!(lines.len(), 2, "stderr: {both_stderr}");
+    assert!(
+        lines[0].contains("pnpm ran because of this"),
+        "stderr: {both_stderr}"
+    );
+    assert!(
+        lines[1].contains("printed no reason"),
+        "stderr: {both_stderr}"
     );
 
     assert_eq!(failed.status.code(), Some(1));
@@ -518,6 +533,34 @@ fn says_when_the_installed_folder_cannot_be_read_and_still_runs_pnpm() {
         stderr.contains("check skipped")
             && stderr.contains("pnpm ran because of this: cannot read")
             && stderr.contains("make that path readable"),
+        "stderr: {stderr}"
+    );
+}
+
+#[test]
+fn reports_a_cut_reason_behind_a_block() {
+    let home = home_with_package();
+    let state = TempDir::new().unwrap();
+    // The background sleep keeps stderr open after the package exits 2.
+    let output = hook(
+        home.path(),
+        state.path(),
+        "sleep 5 & echo nope >&2; cat >/dev/null; exit 2",
+    )
+    .write_stdin(event("Bash", "s1"))
+    .output()
+    .unwrap();
+    assert!(output.status.success());
+    let reason = deny_reason(&output.stdout);
+    assert!(
+        reason.starts_with("nope (the rest of stderr could not be read: "),
+        "{reason}"
+    );
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert_eq!(stderr.lines().count(), 1, "stderr: {stderr}");
+    assert!(
+        stderr.starts_with("tupe-hooks: block-no-verify: the rest of stderr could not be read: ")
+            && stderr.contains("The call is blocked"),
         "stderr: {stderr}"
     );
 }

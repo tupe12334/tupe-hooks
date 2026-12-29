@@ -25,7 +25,7 @@ const HOOKS: &[(&str, Hook)] = &[
     ("bash-rm-guard", |event, cwd, _| {
         bash_rm_guard::decide(event, cwd).map_err(Into::into)
     }),
-    ("block-no-verify", |event, _, raw| {
+    (block_no_verify::NAME, |event, _, raw| {
         block_no_verify::check(event, raw).map_err(Into::into)
     }),
     ("rein-first", |event, _, _| {
@@ -77,15 +77,20 @@ fn main() -> ExitCode {
     ExitCode::SUCCESS
 }
 
+/// One line on stderr. The `tupe-hooks: ` prefix is only here.
+pub(crate) fn line(text: impl std::fmt::Display) -> String {
+    format!("tupe-hooks: {text}")
+}
+
 /// An error can have more than one line, so each hook error starts its own `tupe-hooks: ` line.
 fn report(errors: &[String]) {
     for error in errors {
-        eprintln!("tupe-hooks: {error}");
+        eprintln!("{}", line(error));
     }
 }
 
 /// Exit 1 is a non-blocking error: a broken hook must never lock the agent out.
 fn fail(message: &str) -> ExitCode {
-    eprintln!("tupe-hooks: {message}");
+    eprintln!("{}", line(message));
     ExitCode::from(1)
 }

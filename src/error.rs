@@ -8,6 +8,9 @@ use std::process::ExitStatus;
 
 use crate::block_no_verify::{install_command, LIMIT};
 
+/// Where a user reports a problem with the hook.
+const ISSUES: &str = "https://github.com/tupe12334/tupe-hooks/issues";
+
 /// Why the binary stopped before a hook ran.
 #[derive(Debug)]
 pub enum Error {
@@ -90,7 +93,8 @@ impl fmt::Display for Stderr {
         f.write_str(&self.text)?;
         if let Some(error) = &self.error {
             let space = if self.text.is_empty() { "" } else { " " };
-            write!(f, "{space}(the rest of stderr could not be read: {error})")?;
+            let fault = BlockFault::CutStderr(error);
+            write!(f, "{space}({fault})")?;
         }
         Ok(())
     }
@@ -104,22 +108,83 @@ pub struct Blocked {
     pub lookup: Option<Lookup>,
 }
 
+impl Blocked {
+    /// The faults behind the block, in the order they are reported.
+    pub fn faults(&self) -> Vec<BlockFault<'_>> {
+        let mut faults = Vec::new();
+        if let Some(lookup) = &self.lookup {
+            faults.push(BlockFault::Lookup(lookup));
+        }
+        if self.stderr.is_empty() {
+            faults.push(BlockFault::NoReason {
+                program: &self.program,
+            });
+        }
+        if let Some(error) = &self.stderr.error {
+            faults.push(BlockFault::CutStderr(error));
+        }
+        faults
+    }
+}
+
 impl fmt::Display for Blocked {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         if self.stderr.is_empty() {
-            write!(
-                f,
-                "{} ended with exit code 2, which blocks this call, but it printed no reason. Ask the user to run: {}",
-                self.program,
-                install_command()
-            )?;
+            let fault = BlockFault::NoReason {
+                program: &self.program,
+            };
+            write!(f, "{fault}")?;
         } else {
             write!(f, "{}", self.stderr)?;
         }
         if let Some(lookup) = &self.lookup {
-            write!(f, " (pnpm ran because of this: {lookup})")?;
+            let fault = BlockFault::Lookup(lookup);
+            write!(f, " ({fault})")?;
         }
         Ok(())
+    }
+}
+
+/// A fault behind a block. The deny holds the fault, and stderr gets it too.
+#[derive(Debug)]
+pub enum BlockFault<'a> {
+    /// The installed package could not be read, so `pnpm` ran the check.
+    Lookup(&'a Lookup),
+    /// The package exited 2 and printed no reason.
+    NoReason { program: &'a str },
+    /// The rest of the stderr of the package could not be read.
+    CutStderr(&'a StderrError),
+}
+
+impl fmt::Display for BlockFault<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Lookup(lookup) => write!(f, "pnpm ran because of this: {lookup}"),
+            Self::NoReason { program } => write!(
+                f,
+                "{program} ended with exit code 2, which blocks this call, but it printed no reason. Ask the user to run: {}",
+                install_command()
+            ),
+            Self::CutStderr(error) => {
+                write!(f, "the rest of stderr could not be read: {error}")
+            }
+        }
+    }
+}
+
+impl BlockFault<'_> {
+    /// The stderr text: the fault, its effect on the call and the next step.
+    pub fn report(&self) -> String {
+        match self {
+            Self::Lookup(_) => format!(
+                "{self}. The call is blocked. To use the installed package, make that path readable or run: {}",
+                install_command()
+            ),
+            Self::NoReason { .. } => self.to_string(),
+            Self::CutStderr(_) => format!(
+                "{self}. The call is blocked, but its reason can be incomplete. If this repeats, open an issue at {ISSUES}"
+            ),
+        }
     }
 }
 
@@ -167,7 +232,8 @@ impl fmt::Display for BlockNoVerifyError {
                 ),
                 Some(cause) => write!(
                     f,
-                    "{cause}; pnpm ran because of this: {lookup}. To use the installed package, make that path readable"
+                    "{cause}; {}. To use the installed package, make that path readable",
+                    BlockFault::Lookup(lookup)
                 ),
             };
         }
@@ -176,7 +242,9 @@ impl fmt::Display for BlockNoVerifyError {
             | Self::Wait { .. }
             | Self::TimedOut { .. }
             | Self::Input(_)
-            | Self::InputUnfinished => "Try the call again. If this repeats, open an issue at https://github.com/tupe12334/tupe-hooks/issues".to_string(),
+            | Self::InputUnfinished => {
+                format!("Try the call again. If this repeats, open an issue at {ISSUES}")
+            }
             _ => format!("To fix it, put node on PATH and run: {}", install_command()),
         };
         write!(
