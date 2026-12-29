@@ -19,7 +19,7 @@ type Hook = fn(
     &[u8],
 ) -> Result<Option<HookResponse>, Box<dyn std::error::Error>>;
 
-/// To add a hook, add its crate to `Cargo.toml` and one line here.
+/// To add a hook, add its crate to `Cargo.toml` or a module here, and one line below.
 const HOOKS: &[(&str, Hook)] = &[
     // First, so no other block hides this safety deny.
     ("bash-rm-guard", |event, cwd, _| {
