@@ -71,7 +71,7 @@ Check it. Send one made-up event as text. The command in it does not run:
 echo '{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"unlink data-example/x"},"session_id":"check"}' | POLYHOOK_CALLER=claude-code tupe-hooks
 ```
 
-The reply holds `"permissionDecision":"deny"` and the line of the file that matched. A reply of `{}` means that the file is missing, is in another folder, or has no pattern that matches.
+The reply holds `"permissionDecision":"deny"` and the line of the file that matched. A reply of `{}` means that the file is missing, is in another folder, or has no pattern that matches. The example uses `data-example`. Use a path that your own file protects instead.
 
 The hook has no way to allow one call. After a yes, the owner runs the command in their own terminal.
 

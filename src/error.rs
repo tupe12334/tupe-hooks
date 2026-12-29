@@ -97,7 +97,8 @@ impl StdError for PathsFault {
             Self::Read { source, .. } => Some(source),
             Self::Encoding { source, .. } => Some(source),
             // The text of `regex::Error` holds the pattern, and the pattern is private.
-            // So no source is returned, and no caller can print the pattern.
+            // So no source is returned, and a caller that prints the source chain does not show it.
+            // The derived `Debug` still holds the pattern: never print it.
             Self::Pattern { .. } | Self::NoHome => None,
         }
     }
